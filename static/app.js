@@ -43,15 +43,40 @@ async function checkAuth() {
 
 // ── Sync ─────────────────────────────────────────────────────────────────────
 
+function showSyncStatus(message, kind) {
+  const el = document.getElementById('syncStatus');
+  el.textContent = message;
+  el.className = `sync-status ${kind}`;
+  el.style.display = '';
+}
+
+async function runSync() {
+  const res = await fetch('/api/sync', { method: 'POST' });
+  if (!res.ok) throw new Error(`the hub returned HTTP ${res.status}`);
+  const { local, web } = await res.json();
+
+  const logs = `Local logs scanned (${local.new} new, ${local.updated} updated).`;
+  if (web.error) {
+    showSyncStatus(`${logs} Claude.ai usage not updated: ${web.error}.`, 'warning');
+  } else {
+    showSyncStatus(`${logs} Claude.ai usage updated.`, 'success');
+  }
+  document.getElementById('lastSync').textContent =
+    'Last synced: ' + new Date().toLocaleTimeString();
+}
+
 document.getElementById('syncBtn').addEventListener('click', async () => {
   const btn = document.getElementById('syncBtn');
   btn.disabled = true;
   btn.textContent = 'Syncing…';
   try {
-    await fetch('/api/sync', { method: 'POST' });
-    await loadAll();
-    document.getElementById('lastSync').textContent =
-      'Last synced: ' + new Date().toLocaleTimeString();
+    try {
+      await runSync();
+    } catch (e) {
+      showSyncStatus(`Sync failed: ${e.message}`, 'error');
+      return;
+    }
+    await Promise.all([checkAuth(), loadAll()]);
   } finally {
     btn.disabled = false;
     btn.textContent = 'Sync Now';
@@ -64,6 +89,7 @@ async function loadWebUsage() {
   const res = await fetch('/api/web-usage/latest');
   if (!res.ok) return;
   const data = await res.json();
+  if (!data.timestamp) return;  // nothing fetched from claude.ai yet
 
   document.getElementById('webUsageSection').style.display = '';
   document.getElementById('planBadge').textContent = data.plan ? `${data.plan} Plan` : 'Plan';

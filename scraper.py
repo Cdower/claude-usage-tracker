@@ -197,7 +197,11 @@ def fetch_usage():
     Includes 'detected_plan' key with the inferred plan name.
     """
     if not is_authenticated():
-        return {"authenticated": False, "error": "Not logged into claude.ai in browser"}
+        return {
+            "authenticated": False,
+            "error": "no claude.ai session found in Firefox, Chrome, Brave, Chromium "
+                     "or Edge on the machine running the hub",
+        }
 
     try:
         session = _session()

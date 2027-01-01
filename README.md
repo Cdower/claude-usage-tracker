@@ -232,7 +232,7 @@ Agents always verify the hub's certificate and hostname. The agent prints a warn
 | `GET` | `/api/stats/daily` | Daily token + cost breakdown (last 30 days) |
 | `GET` | `/api/stats/models` | Token and cost breakdown by model |
 | `GET` | `/api/stats/projects` | Top 20 projects by token spend |
-| `GET` | `/api/web-usage/latest` | Most recent plan usage snapshot (bars, reset times) |
+| `GET` | `/api/web-usage/latest` | Most recent plan usage snapshot (bars, reset times); `bars` is empty until the first successful claude.ai fetch |
 | `GET` | `/api/web-usage/history` | Last 60 usage snapshots |
 | `GET` | `/api/plan-comparison` | This-month API equivalent vs. each plan |
 | `GET` | `/api/machines` | All machines that have pushed data, with last-seen time |
