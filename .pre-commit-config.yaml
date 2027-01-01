@@ -5,8 +5,6 @@
 # A missing tool fails the commit, never skips the check.
 #
 # Run them without committing: prek run --all-files
-minimum_prek_version: 0.6.2
-
 repos:
   - repo: local
     hooks:
@@ -41,19 +39,13 @@ repos:
       - id: mixed-line-ending
       - id: trailing-whitespace
 
-  # --frozen: use uv.lock as it is, so that uv-lock can run while it is out of date.
+  # --frozen: take the tools from uv.lock as it is, even while it is out of date.
   - repo: local
     hooks:
-      - id: uv-lock
-        name: uv.lock matches pyproject.toml
-        entry: uv run --frozen --only-group lint uv lock
-        language: system
-        pass_filenames: false
-        files: ^(pyproject\.toml|uv\.lock)$
-
+      # uv export updates uv.lock first.
       - id: uv-export
-        name: requirements.txt matches uv.lock
-        entry: uv run --frozen --only-group lint uv export --frozen --quiet --format requirements-txt --no-emit-project --output-file requirements.txt
+        name: uv.lock and requirements.txt match pyproject.toml
+        entry: uv run --frozen --only-group lint uv export --quiet --format requirements-txt --no-emit-project --output-file requirements.txt
         language: system
         pass_filenames: false
         files: ^(pyproject\.toml|uv\.lock|requirements\.txt)$
@@ -70,10 +62,11 @@ repos:
         language: system
         types_or: [python, pyi]
 
-      # Needs the hub's own dependencies to resolve imports.
+      # The ty hooks always run: prek passes over a deleted file, which can break an import.
+      # This one needs the hub's own dependencies to resolve imports.
       - id: ty
         name: ty (hub)
-        entry: uv run --frozen --group lint ty check app.py hub
+        entry: uv run --frozen --group lint ty check --exclude agent
         language: system
         pass_filenames: false
         always_run: true
@@ -86,9 +79,8 @@ repos:
         pass_filenames: false
         always_run: true
 
-      # Its own environment, because shellcheck-py needs a newer Python than the hub does.
       - id: shellcheck
         name: shellcheck
-        entry: uv run --isolated --python '>=3.11' --frozen --only-group lint shellcheck
+        entry: uv run --frozen --only-group lint shellcheck
         language: system
         types: [shell]

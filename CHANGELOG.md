@@ -16,9 +16,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Haiku 5.5's higher rates for requests with a prompt over 100K tokens
 - Fable and Mythos rank above Opus when new usage is merged into a session that already has a model label
 - `scripts/setup_mac_agent.sh` installs the sync agent on a Mac and schedules it with a LaunchDaemon, which Apple exempts from local network privacy (LaunchAgents are blocked from LAN addresses)
+- Commit hooks for contributors, run with prek: ruff lints and formats the Python code, ty checks its types, shellcheck checks the shell scripts, and `uv.lock` and `requirements.txt` are kept in step with `pyproject.toml`. The hub doesn't install these tools
 
 ### Changed
-- **Commit hooks check more than secrets** — ruff lints and formats the Python code, ty checks its types, shellcheck checks the shell scripts, and `uv.lock` and `requirements.txt` are kept in step with `pyproject.toml`. The hooks now need prek (pre-commit can't run them) and uv. The tools are pinned in a `lint` dependency group that the hub doesn't install
 - **The sync agent uses fewer resources** — it continues each log from where it stopped instead of reading it from the start, checks that the hub is reachable before reading anything, skips other record types without decoding them, and loads networking code only when there is something to send. State files from older agents keep working: a log that changes after the update is read and sent once more in full, and the hub ignores the turns it already has
 - **Files moved out of the repository root** — `scanner.py`, `scraper.py` and `hub_tls.py` are now in `hub/`, `sync_agent.py` and `agent_config.example.json` in `agent/`, and `CONTRIBUTORS.md` in `docs/`. The hub still starts with `./run.sh` or `app.py`, and `.env`, `usage.db` and `certs/` stay in the root. Agents copied to other machines need no change. If you run the agent from inside a checkout, move `agent_config.json` and `.agent_state.json` (and `ca.pem`, if you use one) into `agent/` and update the path in your cron job
 

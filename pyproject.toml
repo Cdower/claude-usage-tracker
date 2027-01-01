@@ -17,7 +17,7 @@ dependencies = [
 [dependency-groups]
 lint = [
     "ruff==0.17.8",
-    "shellcheck-py==0.12.0.1 ; python_full_version >= '3.11'",
+    "shellcheck-py==0.11.0.1",  # newer ones need Python 3.11
     "ty==1.5.0",
     "uv==0.14.0",
 ]
