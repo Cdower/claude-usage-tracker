@@ -61,7 +61,7 @@ def _claude_projects_dirs():
 PROJECTS_DIRS = _claude_projects_dirs()
 
 # Pricing per million tokens (input / output / cache read) as of January 2027 — keep identical to scanner.py.
-# Cache writes are derived in _estimate_cost as 1.25x input.
+# Cache writes are derived in _estimate_cost: 1.25x input (5-minute) or 2x (1-hour).
 # Keys must be ordered most-specific first — matching uses substring search.
 MODEL_PRICING = {
     # Fable / Mythos 5.x (cache reads are 0.025x input on 5.1 and 5.2)
@@ -187,15 +187,28 @@ def _model_rates(model, prompt_tokens=0):
     return DEFAULT_PRICING
 
 
-def _estimate_cost(model, inp, out, cache_read, cache_creation):
+def _cache_1h_tokens(usage):
+    """Return how many cache-write tokens went to the 1-hour cache, or None if the log doesn't say."""
+    if not usage.get("cache_creation_input_tokens"):
+        return 0
+    split = usage.get("cache_creation")
+    if not isinstance(split, dict) or "ephemeral_1h_input_tokens" not in split:
+        return None
+    return split["ephemeral_1h_input_tokens"] or 0
+
+
+def _estimate_cost(model, inp, out, cache_read, cache_creation, cache_creation_1h=None):
     input_rate, output_rate, cache_read_rate = _model_rates(
         model, inp + cache_read + cache_creation
     )
+    # cache_creation_1h is None when the split is unknown; those writes get the 5-minute rate.
+    one_hour = min(cache_creation_1h or 0, cache_creation)
     return (
         (inp / 1_000_000) * input_rate +
         (out / 1_000_000) * output_rate +
         (cache_read / 1_000_000) * cache_read_rate +
-        (cache_creation / 1_000_000) * (input_rate * 1.25)
+        ((cache_creation - one_hour) / 1_000_000) * (input_rate * 1.25) +
+        (one_hour / 1_000_000) * (input_rate * 2)
     )
 
 
@@ -264,6 +277,7 @@ def parse_jsonl(filepath, skip_lines=0):
                     out  = usage.get("output_tokens", 0) or 0
                     cr   = usage.get("cache_read_input_tokens", 0) or 0
                     cc   = usage.get("cache_creation_input_tokens", 0) or 0
+                    cc1h = _cache_1h_tokens(usage)
 
                     if inp + out + cr + cc == 0:
                         continue
@@ -285,10 +299,11 @@ def parse_jsonl(filepath, skip_lines=0):
                         "output_tokens": out,
                         "cache_read_tokens": cr,
                         "cache_creation_tokens": cc,
+                        "cache_creation_1h_tokens": cc1h,
                         "tool_name": tool_name,
                         "cwd": cwd,
                         "message_id": msg_id,
-                        "estimated_api_cost": _estimate_cost(model, inp, out, cr, cc),
+                        "estimated_api_cost": _estimate_cost(model, inp, out, cr, cc, cc1h),
                     }
                     if msg_id:
                         seen_messages[msg_id] = turn

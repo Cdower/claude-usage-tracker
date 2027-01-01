@@ -181,7 +181,8 @@
       published <a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">Anthropic API pricing</a>.
       Each turn's input, output, cache-write, and cache-read token counts are multiplied by the per-model rates:
       cache reads at <strong>0.025×</strong> to <strong>0.1×</strong> the input rate depending on the model, cache writes at
-      <strong>1.25×</strong>.</p>
+      <strong>1.25×</strong> for the 5-minute cache and <strong>2×</strong> for the 1-hour cache. Older turns that were
+      stored without that split use 1.25×, so their cost reads low.</p>
 
       <p><strong>About that large token count.</strong> Claude Code uses prompt caching aggressively — on every turn,
       the full conversation context is re-read from cache. A single long session can accumulate hundreds of millions

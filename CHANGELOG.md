@@ -10,6 +10,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 - Prices for the Claude 5 models: Fable and Mythos 5 / 5.1 / 5.2, Opus 5 / 5.5 / 5.6, Sonnet 5 / 5.5 / 5.6 and Haiku 5.5. They previously fell back to $3/$15
 - Per-model cache-read rates: Fable and Mythos 5.1 / 5.2 charge 0.025× input and Opus and Sonnet 5.5 / 5.6 charge 0.05×, instead of the 0.1× every model used before
+- 1-hour cache writes are recorded (`cache_creation_1h_tokens`), pushed by the sync agent and priced at 2× input instead of 1.25×
+- Cache-write splits for turns already stored are recovered from logs that still exist: automatically on the hub's own machine, and by running an updated agent once without its state file on remote machines (see README). Turns whose logs are gone keep the 1.25× rate
 - Haiku 5.5's higher rates for requests with a prompt over 100K tokens
 - Fable and Mythos rank above Opus when new usage is merged into a session that already has a model label
 
