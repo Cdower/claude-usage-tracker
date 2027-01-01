@@ -20,7 +20,7 @@ Configured via environment variables (see .env.example):
 
 When TLS is enabled the hub listens on HTTPS only.
 
-Run `python hub_tls.py` to generate / refresh the self-signed certificates and
+Run `python hub/hub_tls.py` to generate / refresh the self-signed certificates and
 print the CA fingerprint without starting the hub.
 """
 
@@ -57,7 +57,8 @@ def tls_mode():
 
 
 def _default_cert_dir():
-    return Path(__file__).parent / "certs"
+    # certs/ lives in the repository root, one level above this package.
+    return Path(__file__).parent.parent / "certs"
 
 
 def _hostnames():
