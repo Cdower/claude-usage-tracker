@@ -15,6 +15,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Cache-write splits for turns already stored are recovered from logs that still exist: automatically on the hub's own machine, and by running an updated agent once without its state file on remote machines (see README). Turns whose logs are gone keep the 1.25× rate
 - Haiku 5.5's higher rates for requests with a prompt over 100K tokens
 - Fable and Mythos rank above Opus when new usage is merged into a session that already has a model label
+- `scripts/setup_mac_agent.sh` installs the sync agent on a Mac and schedules it with a LaunchDaemon, which Apple exempts from local network privacy (LaunchAgents are blocked from LAN addresses)
 
 ### Fixed
 - `claude-opus-4-8` matched the generic `claude-opus-4` entry and was priced at $15/$75 instead of $5/$25
@@ -24,6 +25,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Costs already stored are recalculated on first startup (pricing version bumped)
 
 ### Security
+- Pre-commit hooks scan every commit for secrets with gitleaks, including claude.ai session cookies, which its built-in rules miss, and refuse `.env`, `agent_config.json`, `*.db` and `certs/`
 - Self-signed CA is never silently replaced: a missing or mismatched `ca.pem` / `ca-key.pem` stops the hub with instructions; CA expiry is checked (warning in the final year, error within 30 days) and server certificates never outlive the CA
 - Certificate and key files are written atomically, and a server key that doesn't match its certificate triggers re-issue, so an interrupted renewal can't leave the hub unable to start
 

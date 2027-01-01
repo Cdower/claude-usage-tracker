@@ -16,6 +16,8 @@ python3 sync_agent.py             # remote agent push (needs agent_config.json n
 
 Dependencies are managed with uv: exact pins in `pyproject.toml`, hashes in `uv.lock`. After changing dependencies run `uv lock`, then regenerate the pip fallback with `uv export --format requirements-txt --no-emit-project > requirements.txt` (`run.sh` uses `--locked` and refuses a stale lock).
 
+`.pre-commit-config.yaml` scans every commit for secrets (gitleaks with the extra rules in `.gitleaks.toml`, plus a block on private files). Turn it on once per clone with `prek install --allow-missing-config`; never bypass it with `--no-verify`.
+
 There is no test suite, linter config, or build step. Frontend is plain JS/CSS served by Flask (no bundler); the Chart.js `<script>` tag carries an SRI hash that must be updated if the version changes.
 
 Env vars read by the hub: `REMOTE_TOKEN`, `HOST` (default `127.0.0.1`), `PORT` (default 5000), `FLASK_DEBUG`, and `TLS_MODE` (`off` | `self-signed` | `custom`) with `TLS_HOSTNAMES`, `TLS_CERT_DIR`, `TLS_CERT_FILE`, `TLS_KEY_FILE`.

@@ -25,9 +25,15 @@ of why it's useful to other users is more persuasive than a long spec.
 ### Submitting code
 
 1. Fork the repository and create a branch from `main`
-2. Make your changes — keep commits focused and descriptive
-3. Test manually: run `./run.sh`, sync, and verify the dashboard looks right
-4. Open a pull request with a clear description of what changed and why
+2. Turn on the secret scan, once per clone. It needs [gitleaks](https://github.com/gitleaks/gitleaks) and either [prek](https://github.com/j178/prek) or [pre-commit](https://pre-commit.com):
+
+   ```bash
+   prek install --allow-missing-config    # or: pre-commit install --allow-missing-config
+   ```
+
+3. Make your changes — keep commits focused and descriptive
+4. Test manually: run `./run.sh`, sync, and verify the dashboard looks right
+5. Open a pull request with a clear description of what changed and why
 
 There are no automated tests at present, so please describe how you verified
 your change works.

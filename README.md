@@ -131,9 +131,20 @@ EOF
 # Test it
 python3 ~/claude-usage-tracker/sync_agent.py
 
-# Add to crontab to run every 15 minutes
+# Linux: add to crontab to run every 15 minutes (on macOS use scripts/setup_mac_agent.sh, below)
 (crontab -l 2>/dev/null; echo "*/15 * * * * /usr/bin/python3 ~/claude-usage-tracker/sync_agent.py >> ~/claude-usage-tracker/agent.log 2>&1") | crontab -
 ```
+
+#### macOS
+
+`scripts/setup_mac_agent.sh` does all of the above on the Mac it runs on: it checks the hub and token, installs the agent in `~/claude-usage-tracker`, schedules it every 15 minutes and confirms that the scheduled job's first push worked. From a checkout of this repository:
+
+```bash
+scripts/setup_mac_agent.sh http://YOUR_HUB_HOST:5000 macbook   # asks for REMOTE_TOKEN; it can also be piped in
+scripts/setup_mac_agent.sh --uninstall                         # removes the background job
+```
+
+It installs a LaunchDaemon that runs as your user, so it asks for your password once. A LaunchAgent would not work: macOS local network privacy blocks LaunchAgents from LAN addresses (`No route to host`), and a short-lived script never triggers the permission prompt. The script does not set `ca_cert`; for a self-signed hub, follow the manual steps.
 
 ---
 
@@ -347,6 +358,8 @@ claude-usage-tracker/
 ├── .env.example
 ├── CHANGELOG.md
 ├── CONTRIBUTORS.md
+├── scripts/
+│   └── setup_mac_agent.sh     # Installs and schedules sync_agent.py on a Mac
 ├── templates/
 │   └── index.html             # Dashboard HTML
 └── static/
