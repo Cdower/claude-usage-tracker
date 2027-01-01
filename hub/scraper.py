@@ -10,14 +10,14 @@ for sync_agent.py to push. It must keep working as a single copied file.
 
 import json
 import math
-import sqlite3
+import os
 import shutil
 import socket
-import tempfile
-import os
+import sqlite3
 import sys
-from pathlib import Path
+import tempfile
 from datetime import datetime, timezone
+from pathlib import Path
 
 from curl_cffi import requests as cffi_requests
 
@@ -31,6 +31,7 @@ CHROMIUM_BROWSERS = ["chrome", "brave", "chromium", "edge"]
 
 
 # ── Firefox (direct SQLite read) ──────────────────────────────────────────────
+
 
 def _firefox_profiles_dirs():
     if sys.platform == "darwin":
@@ -78,9 +79,12 @@ def _find_firefox_cookie_db():
             if not db.exists():
                 continue
             try:
-                names = {r[0] for r in _query_cookie_db_copy(
-                    db, "SELECT name FROM moz_cookies WHERE host LIKE '%claude.ai'"
-                )}
+                names = {
+                    r[0]
+                    for r in _query_cookie_db_copy(
+                        db, "SELECT name FROM moz_cookies WHERE host LIKE '%claude.ai'"
+                    )
+                }
                 hits = len(names & SESSION_COOKIE_NAMES)
                 if hits > best_hits:
                     best_hits, best = hits, db
@@ -104,10 +108,12 @@ def _load_firefox_cookies():
 
 # ── Chromium-family (Chrome, Brave, Edge) via browser-cookie3 ─────────────────
 
+
 def _load_chromium_cookies(browser_name):
     """Return {name: value} for claude.ai cookies from a Chromium-based browser."""
     try:
         import browser_cookie3
+
         fn = getattr(browser_cookie3, browser_name, None)
         if fn is None:
             return {}
@@ -118,6 +124,7 @@ def _load_chromium_cookies(browser_name):
 
 
 # ── Unified cookie loader ─────────────────────────────────────────────────────
+
 
 def _best_cookies():
     """
@@ -152,7 +159,7 @@ def auth_browser():
 
 
 def _session():
-    cookies, browser = _best_cookies()
+    cookies, _ = _best_cookies()
     # Impersonate Firefox for TLS fingerprinting regardless of source browser —
     # curl_cffi doesn't have a Chrome profile that passes Cloudflare, and
     # Firefox impersonation works fine for all cookie sources.
@@ -189,13 +196,13 @@ def detect_plan(usage_data):
     if not extra:
         return None
     limit = extra.get("monthly_limit") or 0
-    if limit <= 2000:       # $20 → Pro
+    if limit <= 2000:  # $20 → Pro
         return "Pro"
-    if limit <= 10000:      # $100 → Max5
+    if limit <= 10000:  # $100 → Max5
         return "Max5"
-    if limit <= 20000:      # $200 → Max20
+    if limit <= 20000:  # $200 → Max20
         return "Max20"
-    return None             # Unknown — fall back to user selection
+    return None  # Unknown — fall back to user selection
 
 
 def fetch_usage():
@@ -207,16 +214,13 @@ def fetch_usage():
         return {
             "authenticated": False,
             "error": "no claude.ai session found in Firefox, Chrome, Brave, Chromium "
-                     f"or Edge on {socket.gethostname()}",
+            f"or Edge on {socket.gethostname()}",
         }
 
     try:
         session = _session()
         org_uuid = _get_org_uuid(session)
-        r = session.get(
-            f"https://claude.ai/api/organizations/{org_uuid}/usage",
-            timeout=10
-        )
+        r = session.get(f"https://claude.ai/api/organizations/{org_uuid}/usage", timeout=10)
         r.raise_for_status()
         data = r.json()
         return {
@@ -269,8 +273,7 @@ def plan_usage_fields(usage_data):
     extra = usage_data.get("extra_usage")
     if isinstance(extra, dict) and extra.get("utilization") is not None:
         fields["extra_usage"] = {
-            key: _number(extra.get(key))
-            for key in ("utilization", "used_credits", "monthly_limit")
+            key: _number(extra.get(key)) for key in ("utilization", "used_credits", "monthly_limit")
         }
     return fields
 
@@ -285,42 +288,52 @@ def save_snapshot(usage_data, fetched_at=None, machine=None):
     for key, label in USAGE_LABELS.items():
         val = usage.get(key)
         if val:
-            bars.append({
-                "label": label,
-                "percentage": round(val["utilization"], 1),
-                "resets_at": val["resets_at"],
-                "resetInfo": _fmt_reset(val["resets_at"]),
-            })
+            bars.append(
+                {
+                    "label": label,
+                    "percentage": round(val["utilization"], 1),
+                    "resets_at": val["resets_at"],
+                    "resetInfo": _fmt_reset(val["resets_at"]),
+                }
+            )
 
     extra = usage.get("extra_usage")
     credit_balance = None
     if extra:
         # monthly_limit and used_credits are in cents (e.g. 2000 = $20.00)
-        used_usd  = extra["used_credits"] / 100
+        used_usd = extra["used_credits"] / 100
         limit_usd = extra["monthly_limit"] / 100
-        bars.append({
-            "label": "Extra usage",
-            "percentage": round(extra["utilization"], 1),
-            "resetInfo": f"${used_usd:.2f} of ${limit_usd:.2f} used",
-        })
+        bars.append(
+            {
+                "label": "Extra usage",
+                "percentage": round(extra["utilization"], 1),
+                "resetInfo": f"${used_usd:.2f} of ${limit_usd:.2f} used",
+            }
+        )
         if limit_usd > 0:
             credit_balance = round(limit_usd - used_usd, 2)
 
     conn = sqlite3.connect(DB_PATH)
-    conn.execute("""
+    conn.execute(
+        """
         INSERT INTO web_usage_snapshots
             (timestamp, plan, email, bars_json, reset_date, credit_balance, machine)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-    """, (
-        # Stored in the hub's local time, without an offset.
-        (fetched_at or datetime.now(timezone.utc)).astimezone().replace(tzinfo=None).isoformat(),
-        None,
-        None,
-        json.dumps(bars),
-        None,
-        credit_balance,
-        machine,
-    ))
+    """,
+        (
+            # Stored in the hub's local time, without an offset.
+            (fetched_at or datetime.now(timezone.utc))
+            .astimezone()
+            .replace(tzinfo=None)
+            .isoformat(),
+            None,
+            None,
+            json.dumps(bars),
+            None,
+            credit_balance,
+            machine,
+        ),
+    )
     conn.commit()
     conn.close()
     return bars

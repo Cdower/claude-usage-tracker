@@ -31,16 +31,16 @@ too. hub/scraper.py --write creates it; this script never reads cookies.
 import json
 import os
 import sys
-from collections import defaultdict, Counter
+from collections import Counter, defaultdict
 
 # Most runs find nothing new, so they should cost next to nothing: ssl, socket and
 # urllib are imported only where a run needs them, and pathlib not at all.
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
-AGENT_DIR   = os.path.dirname(os.path.abspath(__file__))
+AGENT_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(AGENT_DIR, "agent_config.json")
-STATE_PATH  = os.path.join(AGENT_DIR, ".agent_state.json")
+STATE_PATH = os.path.join(AGENT_DIR, ".agent_state.json")
 WEB_USAGE_PATH = os.path.join(AGENT_DIR, "web_usage.json")
 
 # Turns per push. Bounds memory, and keeps a large backlog under the hub's
@@ -54,10 +54,17 @@ def _claude_projects_dirs():
     dirs = [os.path.join(home, ".claude", "projects")]
     if sys.platform == "darwin":
         # scripts/setup_mac_agent.sh gives the background job access to these two only.
-        dirs.append(os.path.join(
-            home, "Library", "Developer", "Xcode",
-            "CodingAssistant", "ClaudeAgentConfig", "projects"
-        ))
+        dirs.append(
+            os.path.join(
+                home,
+                "Library",
+                "Developer",
+                "Xcode",
+                "CodingAssistant",
+                "ClaudeAgentConfig",
+                "projects",
+            )
+        )
     if sys.platform == "win32":
         appdata = os.environ.get("APPDATA", "")
         if appdata:
@@ -72,16 +79,16 @@ PROJECTS_DIRS = _claude_projects_dirs()
 # Keys must be ordered most-specific first — matching uses substring search.
 MODEL_PRICING = {
     # Fable / Mythos 5.x (cache reads are 0.025x input on 5.1 and 5.2)
-    "claude-fable-5-2":  (8.00, 40.00, 0.20),
+    "claude-fable-5-2": (8.00, 40.00, 0.20),
     "claude-mythos-5-2": (8.00, 40.00, 0.20),
-    "claude-fable-5-1":  (10.00, 50.00, 0.25),
+    "claude-fable-5-1": (10.00, 50.00, 0.25),
     "claude-mythos-5-1": (10.00, 50.00, 0.25),
-    "claude-fable-5":    (10.00, 50.00, 1.00),
-    "claude-mythos-5":   (10.00, 50.00, 1.00),
+    "claude-fable-5": (10.00, 50.00, 1.00),
+    "claude-mythos-5": (10.00, 50.00, 1.00),
     # Opus 5.x (cache reads are 0.05x input on 5.5 and 5.6)
     "claude-opus-5-6": (4.00, 20.00, 0.20),
     "claude-opus-5-5": (4.00, 20.00, 0.20),
-    "claude-opus-5":   (5.00, 25.00, 0.50),
+    "claude-opus-5": (5.00, 25.00, 0.50),
     # Opus 4.5 / 4.6 / 4.7 / 4.8
     "claude-opus-4-8": (5.00, 25.00, 0.50),
     "claude-opus-4-7": (5.00, 25.00, 0.50),
@@ -89,18 +96,18 @@ MODEL_PRICING = {
     "claude-opus-4-5": (5.00, 25.00, 0.50),
     # Opus 4.1 and Opus 4 (retired)
     "claude-opus-4-1": (15.00, 75.00, 1.50),
-    "claude-opus-4":   (15.00, 75.00, 1.50),
+    "claude-opus-4": (15.00, 75.00, 1.50),
     # Sonnet 5.x (cache reads are 0.05x input on 5.5 and 5.6)
     "claude-sonnet-5-6": (2.00, 10.00, 0.10),
     "claude-sonnet-5-5": (2.00, 10.00, 0.10),
-    "claude-sonnet-5":   (2.00, 10.00, 0.20),
+    "claude-sonnet-5": (2.00, 10.00, 0.20),
     # Sonnet 4.x
     "claude-sonnet-4": (3.00, 15.00, 0.30),
     # Haiku 5.5, prompts up to 100K tokens (see LONG_PROMPT_PRICING)
     "claude-haiku-5-5": (0.10, 0.50, 0.01),
     # Haiku 4.5, then a Haiku 4.x fallback
     "claude-haiku-4-5": (1.00, 5.00, 0.10),
-    "claude-haiku-4":   (1.00, 5.00, 0.10),
+    "claude-haiku-4": (1.00, 5.00, 0.10),
     # Haiku 3.5 (retired)
     "claude-haiku-3-5": (0.80, 4.00, 0.08),
 }
@@ -143,9 +150,11 @@ def ssl_context_for(hub_url, ca_cert=None):
     hub), otherwise against the system trust store.
     """
     from urllib.parse import urlparse
+
     parsed = urlparse(hub_url)
     if parsed.scheme == "https":
         import ssl
+
         return ssl.create_default_context(cafile=ca_cert)
     if parsed.scheme != "http":
         print(f"ERROR: hub_url must start with http:// or https:// (got '{hub_url}')")
@@ -162,6 +171,7 @@ def hub_error(hub_url):
     """Return why the hub can't be reached, or None if it accepts connections."""
     import socket
     from urllib.parse import urlparse
+
     parsed = urlparse(hub_url)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     try:
@@ -182,8 +192,10 @@ def load_state():
     try:
         with open(STATE_PATH) as f:
             state = json.load(f)
-            return {"processed": state["processed"],
-                    "web_usage_pushed": state.get("web_usage_pushed")}
+            return {
+                "processed": state["processed"],
+                "web_usage_pushed": state.get("web_usage_pushed"),
+            }
     except FileNotFoundError:
         return {"processed": {}}
     except (ValueError, KeyError, TypeError) as e:
@@ -226,6 +238,7 @@ def find_logs():
 
 # ── JSONL parsing (mirrors hub/scanner.py, stdlib only) ───────────────────────────
 
+
 def _model_priority(model):
     if not model:
         return 0
@@ -265,11 +278,11 @@ def _estimate_cost(model, inp, out, cache_read, cache_creation, cache_creation_1
     # cache_creation_1h is None when the split is unknown; those writes get the 5-minute rate.
     one_hour = min(cache_creation_1h or 0, cache_creation)
     return (
-        (inp / 1_000_000) * input_rate +
-        (out / 1_000_000) * output_rate +
-        (cache_read / 1_000_000) * cache_read_rate +
-        ((cache_creation - one_hour) / 1_000_000) * (input_rate * 1.25) +
-        (one_hour / 1_000_000) * (input_rate * 2)
+        (inp / 1_000_000) * input_rate
+        + (out / 1_000_000) * output_rate
+        + (cache_read / 1_000_000) * cache_read_rate
+        + ((cache_creation - one_hour) / 1_000_000) * (input_rate * 1.25)
+        + (one_hour / 1_000_000) * (input_rate * 2)
     )
 
 
@@ -315,8 +328,11 @@ def parse_jsonl(filepath, offset=0, max_turns=MAX_BATCH):
 
             rtype = record.get("type")
             msg = (record.get("message") or {}) if rtype == "assistant" else {}
-            if (len(seen_messages) + len(turns_no_id) >= max_turns
-                    and msg and msg.get("id") not in seen_messages):
+            if (
+                len(seen_messages) + len(turns_no_id) >= max_turns
+                and msg
+                and msg.get("id") not in seen_messages
+            ):
                 reached_end = False
                 break
 
@@ -349,14 +365,14 @@ def parse_jsonl(filepath, offset=0, max_turns=MAX_BATCH):
                         m["last_timestamp"] = timestamp
 
             if rtype == "assistant":
-                usage   = msg.get("usage") or {}
-                model   = msg.get("model", "")
-                msg_id  = msg.get("id", "")
+                usage = msg.get("usage") or {}
+                model = msg.get("model", "")
+                msg_id = msg.get("id", "")
 
-                inp  = usage.get("input_tokens", 0) or 0
-                out  = usage.get("output_tokens", 0) or 0
-                cr   = usage.get("cache_read_input_tokens", 0) or 0
-                cc   = usage.get("cache_creation_input_tokens", 0) or 0
+                inp = usage.get("input_tokens", 0) or 0
+                out = usage.get("output_tokens", 0) or 0
+                cr = usage.get("cache_read_input_tokens", 0) or 0
+                cc = usage.get("cache_creation_input_tokens", 0) or 0
                 cc1h = _cache_1h_tokens(usage)
 
                 if inp + out + cr + cc == 0:
@@ -395,36 +411,43 @@ def parse_jsonl(filepath, offset=0, max_turns=MAX_BATCH):
 
 
 def aggregate(session_metas, turns):
-    stats = defaultdict(lambda: {
-        "total_input_tokens": 0, "total_output_tokens": 0,
-        "total_cache_read": 0, "total_cache_creation": 0,
-        "turn_count": 0, "estimated_api_cost": 0.0, "model": None,
-    })
+    stats = defaultdict(
+        lambda: {
+            "total_input_tokens": 0,
+            "total_output_tokens": 0,
+            "total_cache_read": 0,
+            "total_cache_creation": 0,
+            "turn_count": 0,
+            "estimated_api_cost": 0.0,
+        }
+    )
     model_counts = defaultdict(Counter)
 
     for t in turns:
         s = stats[t["session_id"]]
-        s["total_input_tokens"]  += t["input_tokens"]
+        s["total_input_tokens"] += t["input_tokens"]
         s["total_output_tokens"] += t["output_tokens"]
-        s["total_cache_read"]    += t["cache_read_tokens"]
-        s["total_cache_creation"]+= t["cache_creation_tokens"]
-        s["turn_count"]          += 1
-        s["estimated_api_cost"]  += t["estimated_api_cost"]
+        s["total_cache_read"] += t["cache_read_tokens"]
+        s["total_cache_creation"] += t["cache_creation_tokens"]
+        s["turn_count"] += 1
+        s["estimated_api_cost"] += t["estimated_api_cost"]
         if t["model"]:
             model_counts[t["session_id"]][t["model"]] += 1
 
-    for sid, counts in model_counts.items():
-        if counts:
-            stats[sid]["model"] = counts.most_common(1)[0][0]
-
-    return [{**meta, **stats[meta["session_id"]]} for meta in session_metas]
+    models = {sid: counts.most_common(1)[0][0] for sid, counts in model_counts.items()}
+    return [
+        {**meta, **stats[meta["session_id"]], "model": models.get(meta["session_id"])}
+        for meta in session_metas
+    ]
 
 
 # ── Push to hub ───────────────────────────────────────────────────────────────
 
+
 def post(hub_url, path, token, body, ssl_context=None):
     import urllib.error
     import urllib.request
+
     req = urllib.request.Request(
         f"{hub_url.rstrip('/')}{path}",
         data=json.dumps(body).encode(),
@@ -443,11 +466,17 @@ def post(hub_url, path, token, body, ssl_context=None):
 
 
 def push(hub_url, token, machine_name, sessions, turns, ssl_context=None):
-    return post(hub_url, "/api/remote/push", token, {
-        "machine": machine_name,
-        "sessions": sessions,
-        "turns": turns,
-    }, ssl_context)
+    return post(
+        hub_url,
+        "/api/remote/push",
+        token,
+        {
+            "machine": machine_name,
+            "sessions": sessions,
+            "turns": turns,
+        },
+        ssl_context,
+    )
 
 
 def new_web_usage(state):
@@ -469,8 +498,13 @@ def push_web_usage(cfg, state, snapshot, ssl_context=None):
     state, which must not say yet that those logs were sent.
     """
     try:
-        post(cfg["hub_url"], "/api/remote/web-usage", cfg["token"],
-             {**snapshot, "machine": cfg["machine_name"]}, ssl_context)
+        post(
+            cfg["hub_url"],
+            "/api/remote/web-usage",
+            cfg["token"],
+            {**snapshot, "machine": cfg["machine_name"]},
+            ssl_context,
+        )
     except Exception as e:
         print(f"✗ Plan usage not pushed: {e}")
         return
@@ -484,25 +518,31 @@ def push_web_usage(cfg, state, snapshot, ssl_context=None):
 
 # ── Main ─────────────────────────────────────────────────────────────────────
 
+
 def merge_sessions(all_sessions, sessions):
     """Add one log's sessions to all_sessions ({session_id: session})."""
     for s in sessions:
         existing = all_sessions.setdefault(s["session_id"], s)
         if existing is s:
             continue
-        for key in ("total_input_tokens", "total_output_tokens", "total_cache_read",
-                    "total_cache_creation", "turn_count", "estimated_api_cost"):
+        for key in (
+            "total_input_tokens",
+            "total_output_tokens",
+            "total_cache_read",
+            "total_cache_creation",
+            "turn_count",
+            "estimated_api_cost",
+        ):
             existing[key] += s[key]
-        if s["last_timestamp"] > existing["last_timestamp"]:
-            existing["last_timestamp"] = s["last_timestamp"]
+        existing["last_timestamp"] = max(existing["last_timestamp"], s["last_timestamp"])
         if _model_priority(s["model"]) > _model_priority(existing["model"]):
             existing["model"] = s["model"]
 
 
 def main():
     os.umask(0o077)  # the state file names every project
-    cfg       = load_config()
-    state     = load_state()
+    cfg = load_config()
+    state = load_state()
     processed = state["processed"]
 
     web_usage = new_web_usage(state)
@@ -517,7 +557,7 @@ def main():
 
     # Check the hub before reading any log: a laptop away from home would
     # otherwise parse the same growing backlog on every run.
-    hub_url     = cfg["hub_url"]
+    hub_url = cfg["hub_url"]
     ssl_context = ssl_context_for(hub_url, cfg.get("ca_cert"))
     error = hub_error(hub_url)
     if error:
@@ -536,8 +576,14 @@ def main():
     def send():
         if sessions:
             print(f"Pushing {len(sessions)} sessions, {len(turns)} turns → {hub_url} ...")
-            result = push(hub_url, cfg["token"], cfg["machine_name"],
-                          list(sessions.values()), turns, ssl_context)
+            result = push(
+                hub_url,
+                cfg["token"],
+                cfg["machine_name"],
+                list(sessions.values()),
+                turns,
+                ssl_context,
+            )
             print(f"✓ {result}")
         processed.update(progress)
         save_state(state)
@@ -551,7 +597,8 @@ def main():
             while not reached_end:
                 try:
                     metas, new_turns, offset, reached_end = parse_jsonl(
-                        filepath, offset, MAX_BATCH - len(turns))
+                        filepath, offset, MAX_BATCH - len(turns)
+                    )
                 except Exception as e:
                     print(f"  Warning reading {filepath}: {e}")
                     break  # skip this log only; it is retried on the next run

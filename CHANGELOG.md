@@ -18,6 +18,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Plan usage from an agent machine** — a hub with no signed-in browser (a server or container) can show the plan usage bars. `scripts/setup_mac_agent.sh --web-usage` adds a job that reads plan usage from claude.ai on the Mac, and the sync agent pushes the percentages, reset times and extra-usage amounts to the new `POST /api/remote/web-usage`. Session cookies stay on the Mac. The dashboard shows which machine the numbers came from and when
 - Running `scripts/setup_mac_agent.sh` without a hub URL updates an installed agent and keeps its config
 - `scripts/setup_mac_agent.sh` installs the sync agent on a Mac and schedules it with a LaunchDaemon, which Apple exempts from local network privacy (LaunchAgents are blocked from LAN addresses)
+- Commit hooks for contributors, run with prek: ruff lints and formats the Python code, ty checks its types, shellcheck checks the shell scripts, and `uv.lock` and `requirements.txt` are kept in step with `pyproject.toml`. The hub doesn't install these tools
 
 ### Changed
 - **The sync agent uses fewer resources** — it continues each log from where it stopped instead of reading it from the start, checks that the hub is reachable before reading anything, skips other record types without decoding them, and loads networking code only when there is something to send. State files from older agents keep working: a log that changes after the update is read and sent once more in full, and the hub ignores the turns it already has

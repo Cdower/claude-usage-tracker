@@ -105,7 +105,7 @@ python3 -c "import secrets; print(secrets.token_hex(32))"
 
 Open **http://localhost:5000** in your browser (**https://** if TLS is enabled — see [TLS](#tls)).
 
-Without uv, `pip install --require-hashes -r requirements.txt` installs the same pinned, hash-verified set. `requirements.txt` is generated with `uv export --format requirements-txt --no-emit-project`; regenerate it whenever `uv.lock` changes.
+Without uv, `pip install --require-hashes -r requirements.txt` installs the same pinned, hash-verified set. `requirements.txt` is generated from `uv.lock` by the commit hooks (see [CONTRIBUTORS.md](docs/CONTRIBUTORS.md)).
 
 Click **Sync Now** to pull your local JSONL data and fetch live usage from claude.ai. The app automatically finds your browser session — no login step required as long as you're already signed into claude.ai in any supported browser.
 
