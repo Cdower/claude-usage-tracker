@@ -14,28 +14,54 @@ from collections import defaultdict, Counter
 PROJECTS_DIR = Path.home() / ".claude" / "projects"
 DB_PATH = Path(__file__).parent / "usage.db"
 
-MODEL_PRIORITY = {"opus": 3, "sonnet": 2, "haiku": 1}
+MODEL_PRIORITY = {"fable": 4, "mythos": 4, "opus": 3, "sonnet": 2, "haiku": 1}
 
-# Pricing per million tokens (input / output) as of May 2026.
+# Pricing per million tokens (input / output / cache read) as of January 2027.
+# Cache writes are derived in _estimate_cost as 1.25x input.
 # Keys must be ordered most-specific first — matching uses substring search.
-# Opus 4.1 and deprecated Opus 4 are $15/$75; Opus 4.5+ dropped to $5/$25.
 MODEL_PRICING = {
-    # Opus 4.5 / 4.6 / 4.7: $5 input, $25 output
-    "claude-opus-4-7": (5.00, 25.00),
-    "claude-opus-4-6": (5.00, 25.00),
-    "claude-opus-4-5": (5.00, 25.00),
-    # Opus 4.1 and deprecated Opus 4: $15 input, $75 output
-    "claude-opus-4-1": (15.00, 75.00),
-    "claude-opus-4":   (15.00, 75.00),
-    # Sonnet 4.x: $3 input, $15 output
-    "claude-sonnet-4": (3.00, 15.00),
-    # Haiku 4.5: $1 input, $5 output
-    "claude-haiku-4-5": (1.00, 5.00),
-    # Haiku 4.x fallback: $1 input, $5 output
-    "claude-haiku-4":   (1.00, 5.00),
-    # Haiku 3.5 (retired): $0.80 input, $4 output
-    "claude-haiku-3-5": (0.80, 4.00),
+    # Fable / Mythos 5.x (cache reads are 0.025x input on 5.1 and 5.2)
+    "claude-fable-5-2":  (8.00, 40.00, 0.20),
+    "claude-mythos-5-2": (8.00, 40.00, 0.20),
+    "claude-fable-5-1":  (10.00, 50.00, 0.25),
+    "claude-mythos-5-1": (10.00, 50.00, 0.25),
+    "claude-fable-5":    (10.00, 50.00, 1.00),
+    "claude-mythos-5":   (10.00, 50.00, 1.00),
+    # Opus 5.x (cache reads are 0.05x input on 5.5 and 5.6)
+    "claude-opus-5-6": (4.00, 20.00, 0.20),
+    "claude-opus-5-5": (4.00, 20.00, 0.20),
+    "claude-opus-5":   (5.00, 25.00, 0.50),
+    # Opus 4.5 / 4.6 / 4.7 / 4.8
+    "claude-opus-4-8": (5.00, 25.00, 0.50),
+    "claude-opus-4-7": (5.00, 25.00, 0.50),
+    "claude-opus-4-6": (5.00, 25.00, 0.50),
+    "claude-opus-4-5": (5.00, 25.00, 0.50),
+    # Opus 4.1 and Opus 4 (retired)
+    "claude-opus-4-1": (15.00, 75.00, 1.50),
+    "claude-opus-4":   (15.00, 75.00, 1.50),
+    # Sonnet 5.x (cache reads are 0.05x input on 5.5 and 5.6)
+    "claude-sonnet-5-6": (2.00, 10.00, 0.10),
+    "claude-sonnet-5-5": (2.00, 10.00, 0.10),
+    "claude-sonnet-5":   (2.00, 10.00, 0.20),
+    # Sonnet 4.x
+    "claude-sonnet-4": (3.00, 15.00, 0.30),
+    # Haiku 5.5, prompts up to 100K tokens (see LONG_PROMPT_PRICING)
+    "claude-haiku-5-5": (0.10, 0.50, 0.01),
+    # Haiku 4.5, then a Haiku 4.x fallback
+    "claude-haiku-4-5": (1.00, 5.00, 0.10),
+    "claude-haiku-4":   (1.00, 5.00, 0.10),
+    # Haiku 3.5 (retired)
+    "claude-haiku-3-5": (0.80, 4.00, 0.08),
 }
+
+# Models that charge more for the whole request once its prompt (input + cache
+# reads + cache writes) is over a threshold: (threshold_tokens, rates).
+LONG_PROMPT_PRICING = {
+    "claude-haiku-5-5": (100_000, (0.50, 2.50, 0.05)),
+}
+
+# Used when a model matches nothing above.
+DEFAULT_PRICING = (3.00, 15.00, 0.30)
 
 
 def _model_priority(model):
@@ -48,15 +74,16 @@ def _model_priority(model):
     return 0
 
 
-def _model_cost_per_mtok(model):
-    """Return (input_$/Mtok, output_$/Mtok) for a model."""
-    if not model:
-        return (3.00, 15.00)
-    m = model.lower()
-    for prefix, pricing in MODEL_PRICING.items():
-        if prefix in m:
-            return pricing
-    return (3.00, 15.00)
+def _model_rates(model, prompt_tokens=0):
+    """Return (input, output, cache read) $/Mtok for a model and prompt size."""
+    m = (model or "").lower()
+    for key, rates in MODEL_PRICING.items():
+        if key in m:
+            threshold, long_rates = LONG_PROMPT_PRICING.get(key, (None, None))
+            if threshold is not None and prompt_tokens > threshold:
+                return long_rates
+            return rates
+    return DEFAULT_PRICING
 
 
 def get_db(db_path=DB_PATH):
@@ -156,11 +183,13 @@ def project_name_from_cwd(cwd):
 
 
 def _estimate_cost(model, input_tokens, output_tokens, cache_read, cache_creation):
-    input_rate, output_rate = _model_cost_per_mtok(model)
+    input_rate, output_rate, cache_read_rate = _model_rates(
+        model, input_tokens + cache_read + cache_creation
+    )
     return (
         (input_tokens / 1_000_000) * input_rate +
         (output_tokens / 1_000_000) * output_rate +
-        (cache_read / 1_000_000) * (input_rate * 0.1) +
+        (cache_read / 1_000_000) * cache_read_rate +
         (cache_creation / 1_000_000) * (input_rate * 1.25)
     )
 
@@ -169,7 +198,7 @@ def recalculate_all_costs(conn):
     """Recompute estimated_api_cost for every turn and session using current MODEL_PRICING.
     Called automatically when the pricing version in settings doesn't match PRICING_VERSION.
     """
-    PRICING_VERSION = "2026-10-10-v3"
+    PRICING_VERSION = "2027-01-01-v4"
     row = conn.execute("SELECT value FROM settings WHERE key='pricing_version'").fetchone()
     if row and row["value"] == PRICING_VERSION:
         return

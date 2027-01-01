@@ -7,7 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- Prices for the Claude 5 models: Fable and Mythos 5 / 5.1 / 5.2, Opus 5 / 5.5 / 5.6, Sonnet 5 / 5.5 / 5.6 and Haiku 5.5. They previously fell back to $3/$15
+- Per-model cache-read rates: Fable and Mythos 5.1 / 5.2 charge 0.025× input and Opus and Sonnet 5.5 / 5.6 charge 0.05×, instead of the 0.1× every model used before
+- Haiku 5.5's higher rates for requests with a prompt over 100K tokens
+- Sessions that mix models are now labelled Fable or Mythos ahead of Opus, Sonnet and Haiku
+
 ### Fixed
+- `claude-opus-4-8` matched the generic `claude-opus-4` entry and was priced at $15/$75 instead of $5/$25
 - Remote pushes overwrote a session's token totals, cost and turn count with the latest batch only (the sync agent parses incrementally and sends per-batch deltas); the hub now recomputes each pushed session's totals from its stored turns
 - `sync_agent.py` still priced Opus 4.5+ at $15/$75 and Haiku 4.5 at $0.80/$4, overstating costs from remote machines; its table now matches the hub's
 - The hub now prices pushed turns itself from token counts instead of trusting the cost sent by the agent, so agents that haven't been updated can't report wrong costs
