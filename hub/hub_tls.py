@@ -82,6 +82,7 @@ def _hostnames():
 
 def _san_entries(names):
     from cryptography import x509
+
     entries = []
     for n in names:
         try:
@@ -119,23 +120,28 @@ def _write_key(path, key):
 
 def _write_cert(path, cert):
     from cryptography.hazmat.primitives import serialization
+
     _write_atomic(path, cert.public_bytes(serialization.Encoding.PEM), 0o644)
 
 
 def _public_der(key):
     """Public key as DER bytes, for comparing a private key with a certificate."""
     from cryptography.hazmat.primitives import serialization
-    return key.public_bytes(serialization.Encoding.DER,
-                            serialization.PublicFormat.SubjectPublicKeyInfo)
+
+    return key.public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
 
 
 def _new_key():
     from cryptography.hazmat.primitives.asymmetric import ec
+
     return ec.generate_private_key(ec.SECP256R1())
 
 
 def _key_pem(key):
     from cryptography.hazmat.primitives import serialization
+
     return key.private_bytes(
         serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8,
@@ -145,11 +151,13 @@ def _key_pem(key):
 
 def _load_key(path):
     from cryptography.hazmat.primitives import serialization
+
     return serialization.load_pem_private_key(Path(path).read_bytes(), password=None)
 
 
 def _load_cert(path):
     from cryptography import x509
+
     return x509.load_pem_x509_certificate(Path(path).read_bytes())
 
 
@@ -159,11 +167,14 @@ def _create_ca(ca_cert_path, ca_key_path):
     from cryptography.hazmat.primitives import hashes
 
     key = _new_key()
-    name = x509.Name([
-        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Claude Usage Tracker"),
-        x509.NameAttribute(NameOID.COMMON_NAME,
-                           f"Claude Usage Tracker Local CA ({socket.gethostname()})"),
-    ])
+    name = x509.Name(
+        [
+            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Claude Usage Tracker"),
+            x509.NameAttribute(
+                NameOID.COMMON_NAME, f"Claude Usage Tracker Local CA ({socket.gethostname()})"
+            ),
+        ]
+    )
     now = datetime.now(timezone.utc)
     ski = x509.SubjectKeyIdentifier.from_public_key(key.public_key())
     cert = (
@@ -175,14 +186,24 @@ def _create_ca(ca_cert_path, ca_key_path):
         .not_valid_before(now - timedelta(minutes=5))
         .not_valid_after(now + timedelta(days=CA_VALID_DAYS))
         .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
-        .add_extension(x509.KeyUsage(
-            digital_signature=False, content_commitment=False, key_encipherment=False,
-            data_encipherment=False, key_agreement=False, key_cert_sign=True,
-            crl_sign=True, encipher_only=False, decipher_only=False,
-        ), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=False,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=True,
+                crl_sign=True,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
         .add_extension(ski, critical=False)
-        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ski),
-                       critical=False)
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ski), critical=False
+        )
         .sign(key, hashes.SHA256())
     )
     _write_key(ca_key_path, key)
@@ -206,19 +227,28 @@ def _create_server_cert(cert_path, key_path, ca_cert, ca_key, names):
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - timedelta(minutes=5))
         # Never outlive the CA: a certificate is only trusted while its issuer is.
-        .not_valid_after(min(now + timedelta(days=SERVER_VALID_DAYS),
-                             ca_cert.not_valid_after_utc))
+        .not_valid_after(min(now + timedelta(days=SERVER_VALID_DAYS), ca_cert.not_valid_after_utc))
         .add_extension(x509.SubjectAlternativeName(_san_entries(names)), critical=False)
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-        .add_extension(x509.KeyUsage(
-            digital_signature=True, content_commitment=False, key_encipherment=False,
-            data_encipherment=False, key_agreement=False, key_cert_sign=False,
-            crl_sign=False, encipher_only=False, decipher_only=False,
-        ), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=False,
+                crl_sign=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
-        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_ski),
-                       critical=False)
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_ski), critical=False
+        )
         .sign(ca_key, hashes.SHA256())
     )
     # Each file is replaced atomically. If the process stops between the two,
@@ -229,6 +259,7 @@ def _create_server_cert(cert_path, key_path, ca_cert, ca_key, names):
 
 def _server_cert_needs_renewal(cert_path, key_path, ca_cert, names):
     from cryptography import x509
+
     if not (Path(cert_path).exists() and Path(key_path).exists()):
         return "missing"
     try:
@@ -275,13 +306,15 @@ def ensure_self_signed(cert_dir=None, log=print):
             raise TLSConfigError(
                 f"{ca_key_path} does not match {ca_cert_path}; restore the matching "
                 f"pair, or delete both to create a new CA (then copy the new ca.pem "
-                f"to every sync agent)")
+                f"to every sync agent)"
+            )
     elif have_cert or have_key:
         # Never silently replace a CA that agents already trust.
         present, missing = (ca_cert_path, ca_key_path) if have_cert else (ca_key_path, ca_cert_path)
         raise TLSConfigError(
             f"found {present} but not {missing}; restore the missing file, or delete "
-            f"{present} to create a new CA (then copy the new ca.pem to every sync agent)")
+            f"{present} to create a new CA (then copy the new ca.pem to every sync agent)"
+        )
     else:
         log(f"TLS: creating private CA in {cert_dir}")
         ca_cert, ca_key = _create_ca(ca_cert_path, ca_key_path)
@@ -292,11 +325,14 @@ def ensure_self_signed(cert_dir=None, log=print):
         raise TLSConfigError(
             f"CA certificate {ca_cert_path} expires {ca_expiry}; delete {ca_cert_path} "
             f"and {ca_key_path} to create a new CA, then copy the new ca.pem to every "
-            f"sync agent")
+            f"sync agent"
+        )
     if ca_left < timedelta(days=CA_WARN_DAYS):
-        log(f"TLS: WARNING: CA certificate expires {ca_expiry}. Before then, delete "
+        log(
+            f"TLS: WARNING: CA certificate expires {ca_expiry}. Before then, delete "
             f"{ca_cert_path} and {ca_key_path}, restart, and copy the new ca.pem to "
-            f"every sync agent")
+            f"every sync agent"
+        )
 
     names = _hostnames()
     reason = _server_cert_needs_renewal(cert_path, key_path, ca_cert, names)
@@ -309,6 +345,7 @@ def ensure_self_signed(cert_dir=None, log=print):
 
 def ca_fingerprint(ca_cert_path):
     from cryptography.hazmat.primitives import hashes
+
     return _load_cert(ca_cert_path).fingerprint(hashes.SHA256()).hex(":").upper()
 
 
@@ -346,8 +383,9 @@ class _RenewingContext:
             cert_file, key_file, _ = ensure_self_signed(log=self.log)
             self.current = _server_context(cert_file, key_file)
         except Exception as e:
-            self.log(f"TLS: certificate renewal check failed, still serving the "
-                     f"current certificate: {e}")
+            self.log(
+                f"TLS: certificate renewal check failed, still serving the current certificate: {e}"
+            )
 
     def start(self, interval_seconds):
         def run():

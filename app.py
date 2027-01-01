@@ -25,7 +25,6 @@ CORS(app, origins=[f"{_SCHEME}://localhost:{_PORT}", f"{_SCHEME}://127.0.0.1:{_P
 REMOTE_TOKEN = os.environ.get("REMOTE_TOKEN", "")
 
 
-
 def _db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -56,8 +55,8 @@ def _set_setting(key, value):
 # ── Plan ─────────────────────────────────────────────────────────────────────
 
 PLAN_DETAILS = {
-    "Pro":   {"monthly_usd": 20,  "label": "Pro"},
-    "Max5":  {"monthly_usd": 100, "label": "Max (5×)"},
+    "Pro": {"monthly_usd": 20, "label": "Pro"},
+    "Max5": {"monthly_usd": 100, "label": "Max (5×)"},
     "Max20": {"monthly_usd": 200, "label": "Max (20×)"},
 }
 
@@ -66,17 +65,19 @@ PLAN_DETAILS = {
 def get_plan():
     """Return the current plan: API-detected if available, else user-selected."""
     usage = fetch_usage() if is_authenticated() else {}
-    detected = usage.get("detected_plan")      # from API
-    selected  = _get_setting("selected_plan")  # user override
+    detected = usage.get("detected_plan")  # from API
+    selected = _get_setting("selected_plan")  # user override
 
     plan = detected or selected
-    return jsonify({
-        "plan":     plan,
-        "detected": detected,
-        "selected": selected,
-        "details":  PLAN_DETAILS.get(plan),
-        "options":  PLAN_DETAILS,
-    })
+    return jsonify(
+        {
+            "plan": plan,
+            "detected": detected,
+            "selected": selected,
+            "details": PLAN_DETAILS.get(plan),
+            "options": PLAN_DETAILS,
+        }
+    )
 
 
 @app.post("/api/plan")
@@ -91,6 +92,7 @@ def set_plan():
 
 
 # ── Billing start date ────────────────────────────────────────────────────────
+
 
 @app.get("/api/settings/billing-start-date")
 def get_billing_start_date():
@@ -111,6 +113,7 @@ def set_billing_start_date():
 
 # ── Auth helpers ─────────────────────────────────────────────────────────────
 
+
 def require_token(f):
     @wraps(f)
     def decorated(*args, **kwargs):
@@ -120,10 +123,12 @@ def require_token(f):
         if not hmac.compare_digest(auth, f"Bearer {REMOTE_TOKEN}"):
             return jsonify({"error": "Unauthorized"}), 401
         return f(*args, **kwargs)
+
     return decorated
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
+
 
 @app.get("/api/auth/status")
 def auth_status():
@@ -131,8 +136,8 @@ def auth_status():
     return jsonify({"authenticated": browser is not None, "browser": browser})
 
 
-
 # ── Sync ──────────────────────────────────────────────────────────────────────
+
 
 @app.post("/api/sync")
 def sync():
@@ -141,6 +146,7 @@ def sync():
 
 
 # ── Local JSONL stats ─────────────────────────────────────────────────────────
+
 
 @app.get("/api/stats/summary")
 def stats_summary():
@@ -160,13 +166,16 @@ def stats_summary():
 
     # This month
     month_start = datetime.now().replace(day=1, hour=0, minute=0, second=0).isoformat()
-    monthly = conn.execute("""
+    monthly = conn.execute(
+        """
         SELECT
             SUM(total_input_tokens + total_output_tokens + total_cache_read + total_cache_creation) AS tokens,
             SUM(estimated_api_cost) AS api_cost,
             COUNT(*) AS sessions
         FROM sessions WHERE first_timestamp >= ?
-    """, (month_start,)).fetchone()
+    """,
+        (month_start,),
+    ).fetchone()
 
     # Rolling 30-day projection based on recent daily usage rate.
     # Use the last 14 days (or however many have data) to compute average
@@ -210,18 +219,20 @@ def stats_summary():
     }
 
     conn.close()
-    return jsonify({
-        "allTime": dict(totals) if totals else {},
-        "thisMonth": dict(monthly) if monthly else {},
-        "projected": {
-            "daily_rate": round(daily_rate, 4),
-            "projected_30d_api_cost": round(projected_30d, 2),
-            "window_days": window_days,
-            "days_with_data": days_with_data,
-            "active_plan": active_plan,
-            "plan_comparisons": plan_comparisons,
-        },
-    })
+    return jsonify(
+        {
+            "allTime": dict(totals) if totals else {},
+            "thisMonth": dict(monthly) if monthly else {},
+            "projected": {
+                "daily_rate": round(daily_rate, 4),
+                "projected_30d_api_cost": round(projected_30d, 2),
+                "window_days": window_days,
+                "days_with_data": days_with_data,
+                "active_plan": active_plan,
+                "plan_comparisons": plan_comparisons,
+            },
+        }
+    )
 
 
 @app.get("/api/stats/daily")
@@ -281,6 +292,7 @@ def stats_projects():
 
 # ── Web usage (scraped from claude.ai) ───────────────────────────────────────
 
+
 @app.get("/api/web-usage/latest")
 def web_usage_latest():
     conn = _db()
@@ -317,6 +329,7 @@ def web_usage_history():
 
 # ── Plan comparison ───────────────────────────────────────────────────────────
 
+
 @app.get("/api/plan-comparison")
 def plan_comparison():
     """Compare what user actually paid vs. what API would cost at their usage."""
@@ -330,28 +343,31 @@ def plan_comparison():
 
     api_cost = monthly["api_cost"] or 0
 
-    return jsonify({
-        "this_month_api_equivalent": round(api_cost, 4),
-        "plans": {
-            name: {
-                "monthly_usd": plan["monthly_usd"],
-                "label": plan["label"],
-                "savings_vs_api": round(api_cost - plan["monthly_usd"], 2),
-                "api_is_cheaper": api_cost < plan["monthly_usd"],
-            }
-            for name, plan in PLAN_DETAILS.items()
+    return jsonify(
+        {
+            "this_month_api_equivalent": round(api_cost, 4),
+            "plans": {
+                name: {
+                    "monthly_usd": plan["monthly_usd"],
+                    "label": plan["label"],
+                    "savings_vs_api": round(api_cost - plan["monthly_usd"], 2),
+                    "api_is_cheaper": api_cost < plan["monthly_usd"],
+                }
+                for name, plan in PLAN_DETAILS.items()
+            },
         }
-    })
+    )
 
 
 # ── Billing periods ───────────────────────────────────────────────────────────
 
+
 def _add_months(d, n):
     """Return date d advanced by n calendar months, clamping to last day of month."""
     month = d.month - 1 + n
-    year  = d.year + month // 12
+    year = d.year + month // 12
     month = month % 12 + 1
-    day   = min(d.day, calendar.monthrange(year, month)[1])
+    day = min(d.day, calendar.monthrange(year, month)[1])
     return d.replace(year=year, month=month, day=day)
 
 
@@ -367,7 +383,7 @@ def billing_periods():
         return jsonify([])
 
     today = datetime.now().date()
-    conn  = _db()
+    conn = _db()
 
     snap = conn.execute(
         "SELECT plan FROM web_usage_snapshots ORDER BY timestamp DESC LIMIT 1"
@@ -386,29 +402,38 @@ def billing_periods():
                 FROM sessions
             """).fetchone()
         elif date_from is None:
-            row = conn.execute("""
+            row = conn.execute(
+                """
                 SELECT SUM(total_input_tokens + total_output_tokens +
                            total_cache_read + total_cache_creation) AS tokens,
                        SUM(estimated_api_cost) AS api_cost,
                        COUNT(*) AS sessions
                 FROM sessions WHERE first_timestamp < ?
-            """, (date_to.isoformat(),)).fetchone()
+            """,
+                (date_to.isoformat(),),
+            ).fetchone()
         elif date_to is None:
-            row = conn.execute("""
+            row = conn.execute(
+                """
                 SELECT SUM(total_input_tokens + total_output_tokens +
                            total_cache_read + total_cache_creation) AS tokens,
                        SUM(estimated_api_cost) AS api_cost,
                        COUNT(*) AS sessions
                 FROM sessions WHERE first_timestamp >= ?
-            """, (date_from.isoformat(),)).fetchone()
+            """,
+                (date_from.isoformat(),),
+            ).fetchone()
         else:
-            row = conn.execute("""
+            row = conn.execute(
+                """
                 SELECT SUM(total_input_tokens + total_output_tokens +
                            total_cache_read + total_cache_creation) AS tokens,
                        SUM(estimated_api_cost) AS api_cost,
                        COUNT(*) AS sessions
                 FROM sessions WHERE first_timestamp >= ? AND first_timestamp < ?
-            """, (date_from.isoformat(), date_to.isoformat())).fetchone()
+            """,
+                (date_from.isoformat(), date_to.isoformat()),
+            ).fetchone()
         return dict(row) if row else {"tokens": 0, "api_cost": 0, "sessions": 0}
 
     periods = []
@@ -416,64 +441,69 @@ def billing_periods():
     # Period 0 — free plan (before billing start)
     p0 = query_period(None, start)
     if (p0["sessions"] or 0) > 0:
-        periods.append({
-            "period":     0,
-            "label":      "Free Plan",
-            "start":      None,
-            "end":        start.isoformat(),
-            "tokens":     p0["tokens"] or 0,
-            "api_cost":   round(p0["api_cost"] or 0, 2),
-            "sessions":   p0["sessions"] or 0,
-            "plan_cost":  None,
-            "savings":    None,
-        })
+        periods.append(
+            {
+                "period": 0,
+                "label": "Free Plan",
+                "start": None,
+                "end": start.isoformat(),
+                "tokens": p0["tokens"] or 0,
+                "api_cost": round(p0["api_cost"] or 0, 2),
+                "sessions": p0["sessions"] or 0,
+                "plan_cost": None,
+                "savings": None,
+            }
+        )
 
     # Paid periods
-    period_num   = 1
+    period_num = 1
     period_start = start
     while period_start <= today:
         period_end = _add_months(period_start, 1)
         is_current = period_end > today
 
         if is_current:
-            data    = query_period(period_start, None)
-            label   = "Current Period"
-            end     = None
+            data = query_period(period_start, None)
+            label = "Current Period"
+            end = None
             savings = None
         else:
-            data    = query_period(period_start, period_end)
-            label   = f"Period {period_num}"
-            end     = period_end.isoformat()
+            data = query_period(period_start, period_end)
+            label = f"Period {period_num}"
+            end = period_end.isoformat()
             savings = round((data["api_cost"] or 0) - plan_cost, 2) if plan_cost else None
 
         # Skip empty completed periods — only show periods with actual usage
         if not is_current and (data["sessions"] or 0) == 0:
             period_start = period_end
-            period_num  += 1
+            period_num += 1
             continue
 
-        periods.append({
-            "period":     period_num,
-            "label":      label,
-            "start":      period_start.isoformat(),
-            "end":        end,
-            "tokens":     data["tokens"] or 0,
-            "api_cost":   round(data["api_cost"] or 0, 2),
-            "sessions":   data["sessions"] or 0,
-            "plan_cost":  plan_cost,
-            "savings":    savings,
-        })
+        periods.append(
+            {
+                "period": period_num,
+                "label": label,
+                "start": period_start.isoformat(),
+                "end": end,
+                "tokens": data["tokens"] or 0,
+                "api_cost": round(data["api_cost"] or 0, 2),
+                "sessions": data["sessions"] or 0,
+                "plan_cost": plan_cost,
+                "savings": savings,
+            }
+        )
 
         if is_current:
             break
         period_start = period_end
-        period_num  += 1
+        period_num += 1
 
     conn.close()
     return jsonify(periods)
 
 
 # ── Remote push (from other machines) ────────────────────────────────────────
+
 
 @app.post("/api/remote/push")
 @require_token
@@ -485,9 +515,9 @@ def remote_push():
     if request.content_length and request.content_length > 10 * 1024 * 1024:
         return jsonify({"error": "Payload too large"}), 413
     body = request.get_json(force=True)
-    machine = body.get("machine", "unknown")[:64]           # cap length
+    machine = body.get("machine", "unknown")[:64]  # cap length
     sessions = body.get("sessions", [])[:5_000]
-    turns    = body.get("turns",    [])[:50_000]
+    turns = body.get("turns", [])[:50_000]
 
     conn = _db()
     inserted_sessions = 0
@@ -496,28 +526,38 @@ def remote_push():
 
     for s in sessions:
         existing = conn.execute(
-            "SELECT session_id FROM sessions WHERE session_id = ?",
-            (s["session_id"],)
+            "SELECT session_id FROM sessions WHERE session_id = ?", (s["session_id"],)
         ).fetchone()
         if existing is None:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT INTO sessions
                     (session_id, project_name, first_timestamp, last_timestamp,
                      git_branch, total_input_tokens, total_output_tokens,
                      total_cache_read, total_cache_creation, model,
                      turn_count, estimated_api_cost, machine)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                s["session_id"], s.get("project_name"), s.get("first_timestamp"),
-                s.get("last_timestamp"), s.get("git_branch"),
-                s.get("total_input_tokens", 0), s.get("total_output_tokens", 0),
-                s.get("total_cache_read", 0), s.get("total_cache_creation", 0),
-                s.get("model"), s.get("turn_count", 0),
-                s.get("estimated_api_cost", 0), machine
-            ))
+            """,
+                (
+                    s["session_id"],
+                    s.get("project_name"),
+                    s.get("first_timestamp"),
+                    s.get("last_timestamp"),
+                    s.get("git_branch"),
+                    s.get("total_input_tokens", 0),
+                    s.get("total_output_tokens", 0),
+                    s.get("total_cache_read", 0),
+                    s.get("total_cache_creation", 0),
+                    s.get("model"),
+                    s.get("turn_count", 0),
+                    s.get("estimated_api_cost", 0),
+                    machine,
+                ),
+            )
             inserted_sessions += 1
         else:
-            conn.execute("""
+            conn.execute(
+                """
                 UPDATE sessions SET
                     last_timestamp = MAX(last_timestamp, ?),
                     total_input_tokens = ?,
@@ -528,35 +568,52 @@ def remote_push():
                     estimated_api_cost = ?,
                     machine = ?
                 WHERE session_id = ?
-            """, (
-                s.get("last_timestamp"),
-                s.get("total_input_tokens", 0), s.get("total_output_tokens", 0),
-                s.get("total_cache_read", 0), s.get("total_cache_creation", 0),
-                s.get("turn_count", 0), s.get("estimated_api_cost", 0),
-                machine, s["session_id"]
-            ))
+            """,
+                (
+                    s.get("last_timestamp"),
+                    s.get("total_input_tokens", 0),
+                    s.get("total_output_tokens", 0),
+                    s.get("total_cache_read", 0),
+                    s.get("total_cache_creation", 0),
+                    s.get("turn_count", 0),
+                    s.get("estimated_api_cost", 0),
+                    machine,
+                    s["session_id"],
+                ),
+            )
 
     for t in turns:
-        cur = conn.execute("""
+        cur = conn.execute(
+            """
             INSERT OR IGNORE INTO turns
                 (session_id, timestamp, model, input_tokens, output_tokens,
                  cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens,
                  tool_name, cwd, message_id, estimated_api_cost)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            t["session_id"], t.get("timestamp"), t.get("model"),
-            t.get("input_tokens", 0), t.get("output_tokens", 0),
-            t.get("cache_read_tokens", 0), t.get("cache_creation_tokens", 0),
-            t.get("cache_creation_1h_tokens"),  # absent from older agents
-            t.get("tool_name"), t.get("cwd"), t.get("message_id", ""),
-            # Price with the hub's table; agents may run outdated pricing.
-            _estimate_cost(
+        """,
+            (
+                t["session_id"],
+                t.get("timestamp"),
                 t.get("model"),
-                t.get("input_tokens") or 0, t.get("output_tokens") or 0,
-                t.get("cache_read_tokens") or 0, t.get("cache_creation_tokens") or 0,
-                t.get("cache_creation_1h_tokens"),
-            )
-        ))
+                t.get("input_tokens", 0),
+                t.get("output_tokens", 0),
+                t.get("cache_read_tokens", 0),
+                t.get("cache_creation_tokens", 0),
+                t.get("cache_creation_1h_tokens"),  # absent from older agents
+                t.get("tool_name"),
+                t.get("cwd"),
+                t.get("message_id", ""),
+                # Price with the hub's table; agents may run outdated pricing.
+                _estimate_cost(
+                    t.get("model"),
+                    t.get("input_tokens") or 0,
+                    t.get("output_tokens") or 0,
+                    t.get("cache_read_tokens") or 0,
+                    t.get("cache_creation_tokens") or 0,
+                    t.get("cache_creation_1h_tokens"),
+                ),
+            ),
+        )
         if cur.rowcount:
             inserted_turns += 1
         else:
@@ -566,9 +623,14 @@ def remote_push():
 
     # Agents parse incrementally and push per-batch deltas, so rebuild totals
     # from the stored turns rather than trusting the pushed session values.
-    session_ids = {s["session_id"] for s in sessions} | {t["session_id"] for t in turns} | set(filled_sessions)
+    session_ids = (
+        {s["session_id"] for s in sessions}
+        | {t["session_id"] for t in turns}
+        | set(filled_sessions)
+    )
     for sid in session_ids:
-        conn.execute("""
+        conn.execute(
+            """
             UPDATE sessions SET
                 total_input_tokens = COALESCE((SELECT SUM(input_tokens) FROM turns WHERE turns.session_id = sessions.session_id), 0),
                 total_output_tokens = COALESCE((SELECT SUM(output_tokens) FROM turns WHERE turns.session_id = sessions.session_id), 0),
@@ -577,18 +639,22 @@ def remote_push():
                 estimated_api_cost = COALESCE((SELECT SUM(estimated_api_cost) FROM turns WHERE turns.session_id = sessions.session_id), 0),
                 turn_count = COALESCE((SELECT COUNT(*) FROM turns WHERE turns.session_id = sessions.session_id), 0)
             WHERE session_id = ?
-        """, (sid,))
+        """,
+            (sid,),
+        )
 
     conn.commit()
     conn.close()
 
-    return jsonify({
-        "machine": machine,  # noqa: echoes back the (already capped) value
-        "sessions_received": len(sessions),
-        "sessions_inserted": inserted_sessions,
-        "turns_received": len(turns),
-        "turns_inserted": inserted_turns,
-    })
+    return jsonify(
+        {
+            "machine": machine,  # noqa: echoes back the (already capped) value
+            "sessions_received": len(sessions),
+            "sessions_inserted": inserted_sessions,
+            "turns_received": len(turns),
+            "turns_inserted": inserted_turns,
+        }
+    )
 
 
 @app.get("/api/machines")
@@ -614,7 +680,7 @@ def index():
 
 
 if __name__ == "__main__":
-    host  = os.environ.get("HOST", "127.0.0.1")
+    host = os.environ.get("HOST", "127.0.0.1")
     debug = os.environ.get("FLASK_DEBUG", "0") == "1"
     # With the debug reloader, only the child process (WERKZEUG_RUN_MAIN) serves
     # requests, so only it runs the certificate renewal timer.
