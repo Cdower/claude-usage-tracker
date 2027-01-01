@@ -144,7 +144,20 @@ scripts/setup_mac_agent.sh http://YOUR_HUB_HOST:5000 macbook   # asks for REMOTE
 scripts/setup_mac_agent.sh --uninstall                         # removes the background job
 ```
 
-It installs a LaunchDaemon that runs as your user, so it asks for your password once. A LaunchAgent would not work: macOS local network privacy blocks LaunchAgents from LAN addresses (`No route to host`), and a short-lived script never triggers the permission prompt. The script does not set `ca_cert`; for a self-signed hub, follow the manual steps.
+Run it again to update the agent or to change the hub URL or token, and after you move or remove Xcode or the Command Line Tools (the job uses their Python).
+
+The job runs as your user in a macOS sandbox (`sandbox-exec`) that denies everything it doesn't need:
+
+| | The job can | It can't |
+|---|---|---|
+| **Read** | Claude Code's `projects` folders, `~/claude-usage-tracker`, system files | The contents of anything else in your home folder, including other files in `~/.claude`, SSH keys and keychains |
+| **Write** | `.agent_state.json` and `pycache/` in `~/claude-usage-tracker` | Anything else, including its own script and config |
+| **Network** | Connect to the hub's port (the sandbox can't match a host name) and look up names | Connect to other ports, or listen |
+| **Programs** | Apple's Python | Anything else |
+
+The sandbox is stored in the LaunchDaemon, which only root can change, so a modified `sync_agent.py` is held to the same limits.
+
+It installs a LaunchDaemon, so it asks for your password once. A LaunchAgent would not work: macOS local network privacy blocks LaunchAgents from LAN addresses (`No route to host`), and a short-lived script never triggers the permission prompt. The script does not set `ca_cert`; for a self-signed hub, follow the manual steps.
 
 ---
 
@@ -295,11 +308,12 @@ The "Est. API Cost" figure answers the hypothetical: *"What would this usage hav
 The hub exposes `/api/remote/push` protected by a Bearer token. The `sync_agent.py` on each remote machine:
 
 1. Scans `~/.claude/projects/**/*.jsonl` for new or updated files
-2. Parses sessions and turns incrementally (only new lines since last run)
-3. POSTs the data to the hub
-4. Saves local state so it never re-sends the same data
+2. Stops there if nothing changed, or if the hub can't be reached
+3. Parses sessions and turns incrementally (only what was added to each log since the last run)
+4. POSTs the data to the hub in batches of up to 5,000 turns
+5. Saves local state after each batch so it never re-sends the same data
 
-If the push fails (hub unreachable), the agent does not advance its state pointer — data will be retried on the next cron run.
+If a push fails, the agent does not advance its state for that batch — data will be retried on the next run.
 
 Sessions are tagged with the originating machine name, visible in the `/api/machines` endpoint and the dashboard's machine list.
 
