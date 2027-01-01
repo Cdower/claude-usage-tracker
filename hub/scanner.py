@@ -12,7 +12,8 @@ from datetime import datetime, timezone
 from collections import defaultdict, Counter
 
 PROJECTS_DIR = Path.home() / ".claude" / "projects"
-DB_PATH = Path(__file__).parent / "usage.db"
+# usage.db lives in the repository root, one level above this package.
+DB_PATH = Path(__file__).parent.parent / "usage.db"
 
 MODEL_PRIORITY = {"fable": 4, "mythos": 4, "opus": 3, "sonnet": 2, "haiku": 1}
 

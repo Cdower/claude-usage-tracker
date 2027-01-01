@@ -49,7 +49,7 @@ Open a PR directly for small fixes; open an issue first for larger restructuring
 
 - Python: follow PEP 8; prefer clarity over cleverness
 - JavaScript: vanilla ES2020+, no build step
-- Keep dependencies minimal — the agent (`sync_agent.py`) must remain stdlib-only
+- Keep dependencies minimal — the agent (`agent/sync_agent.py`) must remain stdlib-only
 
 ---
 
@@ -94,4 +94,4 @@ Prior art this project builds on:
 ## License
 
 By contributing, you agree that your contributions will be licensed under the
-same [MIT License](LICENSE) that covers this project.
+same [MIT License](../LICENSE) that covers this project.

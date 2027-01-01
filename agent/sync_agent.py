@@ -60,7 +60,7 @@ def _claude_projects_dirs():
 
 PROJECTS_DIRS = _claude_projects_dirs()
 
-# Pricing per million tokens (input / output / cache read) as of January 2027 — keep identical to scanner.py.
+# Pricing per million tokens (input / output / cache read) as of January 2027 — keep identical to hub/scanner.py.
 # Cache writes are derived in _estimate_cost: 1.25x input (5-minute) or 2x (1-hour).
 # Keys must be ordered most-specific first — matching uses substring search.
 MODEL_PRICING = {
@@ -163,7 +163,7 @@ def save_state(state):
         json.dump(state, f, indent=2)
 
 
-# ── JSONL parsing (mirrors scanner.py, stdlib only) ───────────────────────────
+# ── JSONL parsing (mirrors hub/scanner.py, stdlib only) ───────────────────────────
 
 def _model_priority(model):
     if not model:

@@ -1,5 +1,5 @@
 #!/bin/bash
-# setup_mac_agent.sh — install sync_agent.py on this Mac and run it every 15 minutes.
+# setup_mac_agent.sh — install agent/sync_agent.py on this Mac and run it every 15 minutes.
 #
 #   <command that prints REMOTE_TOKEN> | scripts/setup_mac_agent.sh HUB_URL [MACHINE_NAME]
 #   scripts/setup_mac_agent.sh HUB_URL [MACHINE_NAME]     # asks for the token instead
@@ -35,7 +35,7 @@ fi
 HUB_URL="${1:-}"
 HUB_URL="${HUB_URL%/}"
 MACHINE="${2:-$(scutil --get ComputerName)}"
-SRC="$(cd "$(dirname "$0")/.." && pwd)/sync_agent.py"
+SRC="$(cd "$(dirname "$0")/.." && pwd)/agent/sync_agent.py"
 
 case "$HUB_URL" in
     http://?*|https://?*) ;;

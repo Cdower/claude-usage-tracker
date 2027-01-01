@@ -111,12 +111,12 @@ Click **Sync Now** to pull your local JSONL data and fetch live usage from claud
 
 ### Remote machine (laptop, etc.)
 
-No virtual environment or pip installs needed — `sync_agent.py` uses only the Python standard library.
+No virtual environment or pip installs needed — `agent/sync_agent.py` uses only the Python standard library.
 
 ```bash
 # Copy the agent script (and, for a self-signed hub, its CA certificate)
 ssh user@laptop mkdir -p ~/claude-usage-tracker
-scp sync_agent.py certs/ca.pem user@laptop:~/claude-usage-tracker/
+scp agent/sync_agent.py certs/ca.pem user@laptop:~/claude-usage-tracker/
 
 # Create the agent config on the remote machine
 cat > ~/claude-usage-tracker/agent_config.json << 'EOF'
@@ -177,7 +177,7 @@ With `TLS_MODE` set to `self-signed` or `custom` the hub serves **HTTPS only** o
 | `certs/ca-key.pem` | CA private key (mode 0600) — never copy this off the hub |
 | `certs/server.pem`, `certs/server-key.pem` | Server certificate and key (valid 397 days) |
 
-The server certificate covers `localhost`, `127.0.0.1`, `::1`, the hub's hostname, and everything in `TLS_HOSTNAMES` — set that to the name or IP your agents put in `hub_url`, e.g. `TLS_HOSTNAMES=hub.lan,192.168.1.10`. The CA is kept across restarts. The server certificate is re-issued automatically when it is within 30 days of expiry, when `TLS_HOSTNAMES` changes, or when its key file doesn't match it. The hub checks this at startup and every 12 hours while running, and serves a renewed certificate to new connections without a restart, so agents never need a new `ca.pem`. The hub prints the CA's SHA-256 fingerprint at startup so you can check the copy on each agent (`openssl x509 -in ca.pem -noout -fingerprint -sha256`). Run `uv run python hub_tls.py` to create or refresh the certificates without starting the hub.
+The server certificate covers `localhost`, `127.0.0.1`, `::1`, the hub's hostname, and everything in `TLS_HOSTNAMES` — set that to the name or IP your agents put in `hub_url`, e.g. `TLS_HOSTNAMES=hub.lan,192.168.1.10`. The CA is kept across restarts. The server certificate is re-issued automatically when it is within 30 days of expiry, when `TLS_HOSTNAMES` changes, or when its key file doesn't match it. The hub checks this at startup and every 12 hours while running, and serves a renewed certificate to new connections without a restart, so agents never need a new `ca.pem`. The hub prints the CA's SHA-256 fingerprint at startup so you can check the copy on each agent (`openssl x509 -in ca.pem -noout -fingerprint -sha256`). Run `uv run python hub/hub_tls.py` to create or refresh the certificates without starting the hub.
 
 Anyone holding `ca-key.pem` can issue certificates your agents (and your browser, if you trusted the CA) will accept, so keep it on the hub only. Delete `certs/` to start over with a new CA.
 
@@ -345,27 +345,32 @@ This is a personal dashboard, not a hardened public web service. Do not expose p
 
 ```
 claude-usage-tracker/
+├── run.sh                     # Start the hub
 ├── app.py                     # Flask hub — API endpoints
-├── scanner.py                 # JSONL log parser (incremental, deduped)
-├── scraper.py                 # claude.ai usage API client (browser cookie auth)
-├── hub_tls.py                 # TLS setup: self-signed CA / external certificate
-├── sync_agent.py              # Standalone push agent for remote machines
+├── hub/                       # Modules used by app.py
+│   ├── scanner.py             # JSONL log parser (incremental, deduped)
+│   ├── scraper.py             # claude.ai usage API client (browser cookie auth)
+│   └── hub_tls.py             # TLS setup: self-signed CA / external certificate
+├── templates/
+│   └── index.html             # Dashboard HTML
+├── static/
+│   ├── style.css
+│   └── app.js
+├── agent/
+│   ├── sync_agent.py          # Standalone push agent for remote machines
+│   └── agent_config.example.json
+├── scripts/
+│   └── setup_mac_agent.sh     # Installs and schedules agent/sync_agent.py on a Mac
+├── docs/
+│   └── CONTRIBUTORS.md        # How to contribute, and credits
 ├── pyproject.toml             # Hub dependencies (exact pins)
 ├── uv.lock                    # Locked dependency tree with hashes
 ├── requirements.txt           # Hash-pinned export of uv.lock for pip
-├── run.sh                     # Start the hub
-├── agent_config.example.json
 ├── .env.example
-├── CHANGELOG.md
-├── CONTRIBUTORS.md
-├── scripts/
-│   └── setup_mac_agent.sh     # Installs and schedules sync_agent.py on a Mac
-├── templates/
-│   └── index.html             # Dashboard HTML
-└── static/
-    ├── style.css
-    └── app.js
+└── CHANGELOG.md
 ```
+
+The hub keeps its own files in the root of the checkout: `.env`, `usage.db` and, with `TLS_MODE=self-signed`, `certs/`.
 
 ---
 
@@ -375,7 +380,7 @@ This project builds on ideas and code from two excellent open-source projects:
 
 ### [phuryn/claude-usage](https://github.com/phuryn/claude-usage)
 
-The JSONL parsing logic in `scanner.py` is heavily adapted from this project. phuryn's work was the first to identify that Claude Code writes detailed per-turn usage logs to `~/.claude/projects/` and to build a clean, dependency-free scanner on top of them. Key contributions borrowed:
+The JSONL parsing logic in `hub/scanner.py` is heavily adapted from this project. phuryn's work was the first to identify that Claude Code writes detailed per-turn usage logs to `~/.claude/projects/` and to build a clean, dependency-free scanner on top of them. Key contributions borrowed:
 
 - Incremental file scanning with mtime tracking
 - Streaming event deduplication by `message.id`

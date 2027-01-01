@@ -15,7 +15,8 @@ from datetime import datetime, timezone
 
 from curl_cffi import requests as cffi_requests
 
-DB_PATH = Path(__file__).parent / "usage.db"
+# Same file as scanner.DB_PATH: usage.db in the repository root.
+DB_PATH = Path(__file__).parent.parent / "usage.db"
 SESSION_COOKIE_NAMES = {"sessionKey", "sessionKeyLC", "__Secure-next-auth.session-token"}
 
 # Browsers tried via browser-cookie3, in priority order.

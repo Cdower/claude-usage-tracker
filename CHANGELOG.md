@@ -17,6 +17,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fable and Mythos rank above Opus when new usage is merged into a session that already has a model label
 - `scripts/setup_mac_agent.sh` installs the sync agent on a Mac and schedules it with a LaunchDaemon, which Apple exempts from local network privacy (LaunchAgents are blocked from LAN addresses)
 
+### Changed
+- **Files moved out of the repository root** — `scanner.py`, `scraper.py` and `hub_tls.py` are now in `hub/`, `sync_agent.py` and `agent_config.example.json` in `agent/`, and `CONTRIBUTORS.md` in `docs/`. The hub still starts with `./run.sh` or `app.py`, and `.env`, `usage.db` and `certs/` stay in the root. Agents copied to other machines need no change. If you run the agent from inside a checkout, move `agent_config.json` and `.agent_state.json` (and `ca.pem`, if you use one) into `agent/` and update the path in your cron job
+
 ### Fixed
 - `claude-opus-4-8` matched the generic `claude-opus-4` entry and was priced at $15/$75 instead of $5/$25
 - Remote pushes overwrote a session's token totals, cost and turn count with the latest batch only (the sync agent parses incrementally and sends per-batch deltas); the hub now recomputes each pushed session's totals from its stored turns
