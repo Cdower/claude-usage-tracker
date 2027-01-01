@@ -86,8 +86,9 @@ repos:
         pass_filenames: false
         always_run: true
 
+      # Its own environment, because shellcheck-py needs a newer Python than the hub does.
       - id: shellcheck
         name: shellcheck
-        entry: uv run --frozen --only-group lint shellcheck
+        entry: uv run --isolated --python '>=3.11' --frozen --only-group lint shellcheck
         language: system
         types: [shell]
