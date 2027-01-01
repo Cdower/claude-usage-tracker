@@ -1,9 +1,9 @@
 #!/bin/bash
 # setup_mac_agent.sh — install sync_agent.py on this Mac and run it every 15 minutes.
 #
-#   <command that prints REMOTE_TOKEN> | ./setup_mac_agent.sh HUB_URL [MACHINE_NAME]
-#   ./setup_mac_agent.sh HUB_URL [MACHINE_NAME]     # asks for the token instead
-#   ./setup_mac_agent.sh --uninstall
+#   <command that prints REMOTE_TOKEN> | scripts/setup_mac_agent.sh HUB_URL [MACHINE_NAME]
+#   scripts/setup_mac_agent.sh HUB_URL [MACHINE_NAME]     # asks for the token instead
+#   scripts/setup_mac_agent.sh --uninstall
 #
 # Run it as yourself, not with sudo; it asks for your password when it needs it.
 # Running it again updates the agent, token, hub URL and schedule in place.
@@ -35,13 +35,13 @@ fi
 HUB_URL="${1:-}"
 HUB_URL="${HUB_URL%/}"
 MACHINE="${2:-$(scutil --get ComputerName)}"
-SRC="$(cd "$(dirname "$0")" && pwd)/sync_agent.py"
+SRC="$(cd "$(dirname "$0")/.." && pwd)/sync_agent.py"
 
 case "$HUB_URL" in
     http://?*|https://?*) ;;
     *) die "usage: $0 HUB_URL [MACHINE_NAME], e.g. $0 http://hub:5000 macbook" ;;
 esac
-[ -f "$SRC" ] || die "$SRC not found; keep this script next to sync_agent.py"
+[ -f "$SRC" ] || die "$SRC not found; run this script from a checkout of the repository"
 "$PYTHON" -c '' 2>/dev/null || die "$PYTHON does not work; run: xcode-select --install"
 
 # ── Token ─────────────────────────────────────────────────────────────────────
