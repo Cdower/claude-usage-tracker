@@ -163,8 +163,8 @@ def _load_cert(path):
 
 def _create_ca(ca_cert_path, ca_key_path):
     from cryptography import x509
-    from cryptography.x509.oid import NameOID
     from cryptography.hazmat.primitives import hashes
+    from cryptography.x509.oid import NameOID
 
     key = _new_key()
     name = x509.Name(
@@ -213,8 +213,8 @@ def _create_ca(ca_cert_path, ca_key_path):
 
 def _create_server_cert(cert_path, key_path, ca_cert, ca_key, names):
     from cryptography import x509
-    from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
     from cryptography.hazmat.primitives import hashes
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
     key = _new_key()
     now = datetime.now(timezone.utc)

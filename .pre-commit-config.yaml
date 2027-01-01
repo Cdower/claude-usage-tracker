@@ -1,7 +1,12 @@
-# Secret scan on every commit. Turn it on once per clone:
-#   prek install --allow-missing-config     (or: pre-commit install --allow-missing-config)
-# Needs gitleaks 8.19+ on PATH (brew install gitleaks). The hooks are local, so
-# nothing is downloaded; if gitleaks is missing the commit fails, never skips.
+# Checks on every commit. Turn them on once per clone:
+#   prek install --allow-missing-config
+# Needs prek and gitleaks 8.19+ on PATH (brew install prek gitleaks). Everything else
+# comes from the `lint` group in pyproject.toml, at the versions and hashes in uv.lock.
+# A missing tool fails the commit, never skips the check.
+#
+# Run them without committing: prek run --all-files
+minimum_prek_version: 0.6.2
+
 repos:
   - repo: local
     hooks:
@@ -19,3 +24,70 @@ repos:
         entry: "never commit .env, agent_config.json, .agent_state.json, *.db or certs/"
         language: fail
         files: (^|/)(\.env(\.local)?|agent_config\.json|\.agent_state\.json|[^/]+\.db|certs/.+)$
+
+  # Built into prek, so there is nothing to download.
+  - repo: builtin
+    hooks:
+      - id: detect-private-key
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-json
+      - id: check-toml
+      - id: check-yaml
+      - id: check-executables-have-shebangs
+      - id: check-shebang-scripts-are-executable
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+      - id: trailing-whitespace
+
+  # --frozen: use uv.lock as it is, so that uv-lock can run while it is out of date.
+  - repo: local
+    hooks:
+      - id: uv-lock
+        name: uv.lock matches pyproject.toml
+        entry: uv run --frozen --only-group lint uv lock
+        language: system
+        pass_filenames: false
+        files: ^(pyproject\.toml|uv\.lock)$
+
+      - id: uv-export
+        name: requirements.txt matches uv.lock
+        entry: uv run --frozen --only-group lint uv export --frozen --quiet --format requirements-txt --no-emit-project --output-file requirements.txt
+        language: system
+        pass_filenames: false
+        files: ^(pyproject\.toml|uv\.lock|requirements\.txt)$
+
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --frozen --only-group lint ruff check --fix
+        language: system
+        types_or: [python, pyi]
+
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --frozen --only-group lint ruff format
+        language: system
+        types_or: [python, pyi]
+
+      # Needs the hub's own dependencies to resolve imports.
+      - id: ty
+        name: ty (hub)
+        entry: uv run --frozen --group lint ty check app.py hub
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      # Checked without them: an import from outside the standard library is an error.
+      - id: ty-agent
+        name: ty (agent, standard library only)
+        entry: uv run --isolated --frozen --only-group lint ty check --python-version 3.9 agent
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: shellcheck
+        name: shellcheck
+        entry: uv run --frozen --only-group lint shellcheck
+        language: system
+        types: [shell]

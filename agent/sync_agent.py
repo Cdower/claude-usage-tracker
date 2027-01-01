@@ -28,7 +28,7 @@ agent_config.json:
 import json
 import os
 import sys
-from collections import defaultdict, Counter
+from collections import Counter, defaultdict
 
 # Most runs find nothing new, so they should cost next to nothing: ssl, socket and
 # urllib are imported only where a run needs them, and pathlib not at all.
@@ -410,7 +410,6 @@ def aggregate(session_metas, turns):
             "total_cache_creation": 0,
             "turn_count": 0,
             "estimated_api_cost": 0.0,
-            "model": None,
         }
     )
     model_counts = defaultdict(Counter)
@@ -426,11 +425,11 @@ def aggregate(session_metas, turns):
         if t["model"]:
             model_counts[t["session_id"]][t["model"]] += 1
 
-    for sid, counts in model_counts.items():
-        if counts:
-            stats[sid]["model"] = counts.most_common(1)[0][0]
-
-    return [{**meta, **stats[meta["session_id"]]} for meta in session_metas]
+    models = {sid: counts.most_common(1)[0][0] for sid, counts in model_counts.items()}
+    return [
+        {**meta, **stats[meta["session_id"]], "model": models.get(meta["session_id"])}
+        for meta in session_metas
+    ]
 
 
 # ── Push to hub ───────────────────────────────────────────────────────────────
@@ -483,8 +482,7 @@ def merge_sessions(all_sessions, sessions):
             "estimated_api_cost",
         ):
             existing[key] += s[key]
-        if s["last_timestamp"] > existing["last_timestamp"]:
-            existing["last_timestamp"] = s["last_timestamp"]
+        existing["last_timestamp"] = max(existing["last_timestamp"], s["last_timestamp"])
         if _model_priority(s["model"]) > _model_priority(existing["model"]):
             existing["model"] = s["model"]
 

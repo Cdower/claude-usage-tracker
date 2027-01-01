@@ -25,11 +25,14 @@ of why it's useful to other users is more persuasive than a long spec.
 ### Submitting code
 
 1. Fork the repository and create a branch from `main`
-2. Turn on the secret scan, once per clone. It needs [gitleaks](https://github.com/gitleaks/gitleaks) and either [prek](https://github.com/j178/prek) or [pre-commit](https://pre-commit.com):
+2. Turn on the commit hooks, once per clone. They scan for secrets, lint and format the code, check types, and keep the lock files current. They need [uv](https://docs.astral.sh/uv/), [prek](https://github.com/j178/prek) and [gitleaks](https://github.com/gitleaks/gitleaks); uv fetches the other tools:
 
    ```bash
-   prek install --allow-missing-config    # or: pre-commit install --allow-missing-config
+   prek install --allow-missing-config
+   prek run --all-files    # run every check now, without committing
    ```
+
+   A hook that fixes a file still stops the commit, so you can look at the fix. Stage it and commit again.
 
 3. Make your changes — keep commits focused and descriptive
 4. Test manually: run `./run.sh`, sync, and verify the dashboard looks right
@@ -47,9 +50,9 @@ Open a PR directly for small fixes; open an issue first for larger restructuring
 
 ## Code style
 
-- Python: follow PEP 8; prefer clarity over cleverness
+- Python: ruff formats and lints it on commit; prefer clarity over cleverness
 - JavaScript: vanilla ES2020+, no build step
-- Keep dependencies minimal — the agent (`agent/sync_agent.py`) must remain stdlib-only
+- Keep dependencies minimal — the agent (`agent/sync_agent.py`) must remain stdlib-only and run on Python 3.9
 
 ---
 

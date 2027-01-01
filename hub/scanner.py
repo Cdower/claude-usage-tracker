@@ -3,13 +3,12 @@ Reads Claude Code JSONL transcript logs from ~/.claude/projects/.
 Adapted from phuryn/claude-usage (MIT License).
 """
 
+import glob
 import json
 import os
-import glob
 import sqlite3
+from collections import Counter, defaultdict
 from pathlib import Path
-from datetime import datetime, timezone
-from collections import defaultdict, Counter
 
 PROJECTS_DIR = Path.home() / ".claude" / "projects"
 # usage.db lives in the repository root, one level above this package.
@@ -369,7 +368,6 @@ def aggregate_sessions(session_metas, turns):
             "total_cache_read": 0,
             "total_cache_creation": 0,
             "turn_count": 0,
-            "model": None,
             "estimated_api_cost": 0,
         }
     )
@@ -386,11 +384,11 @@ def aggregate_sessions(session_metas, turns):
         if t["model"]:
             session_model_counts[t["session_id"]][t["model"]] += 1
 
-    for sid, counts in session_model_counts.items():
-        if counts:
-            session_stats[sid]["model"] = counts.most_common(1)[0][0]
-
-    return [{**meta, **session_stats[meta["session_id"]]} for meta in session_metas]
+    models = {sid: counts.most_common(1)[0][0] for sid, counts in session_model_counts.items()}
+    return [
+        {**meta, **session_stats[meta["session_id"]], "model": models.get(meta["session_id"])}
+        for meta in session_metas
+    ]
 
 
 def upsert_sessions(conn, sessions):

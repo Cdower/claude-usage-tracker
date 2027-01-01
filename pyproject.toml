@@ -11,6 +11,17 @@ dependencies = [
     "cryptography==50.0.1",
 ]
 
+# The tools .pre-commit-config.yaml runs. Not a default group, so the hub's own
+# installs and requirements.txt don't get them. uv is here too: another version
+# can write uv.lock and requirements.txt differently.
+[dependency-groups]
+lint = [
+    "ruff==0.17.8",
+    "shellcheck-py==0.12.0.1 ; python_full_version >= '3.11'",
+    "ty==1.5.0",
+    "uv==0.14.0",
+]
+
 [tool.uv]
 package = false
 
@@ -18,3 +29,7 @@ package = false
 line-length = 100
 # The agent runs on whatever Python a remote machine has; Apple's is 3.9.
 per-file-target-version = { "agent/*.py" = "py39" }
+
+[tool.ruff.lint]
+# Broad excepts are deliberate: one unreadable log or browser must not stop the rest.
+extend-ignore = ["BLE001", "S112"]

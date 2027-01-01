@@ -5,13 +5,13 @@ on macOS, Linux, and Windows. No login window, no headless browser.
 """
 
 import json
-import sqlite3
-import shutil
-import tempfile
 import os
+import shutil
+import sqlite3
 import sys
-from pathlib import Path
+import tempfile
 from datetime import datetime, timezone
+from pathlib import Path
 
 from curl_cffi import requests as cffi_requests
 
@@ -153,7 +153,7 @@ def auth_browser():
 
 
 def _session():
-    cookies, browser = _best_cookies()
+    cookies, _ = _best_cookies()
     # Impersonate Firefox for TLS fingerprinting regardless of source browser —
     # curl_cffi doesn't have a Chrome profile that passes Cloudflare, and
     # Firefox impersonation works fine for all cookie sources.

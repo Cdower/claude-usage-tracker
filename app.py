@@ -1,17 +1,18 @@
-from flask import Flask, render_template, jsonify, request
-from flask_cors import CORS
-import sqlite3
+import calendar
+import hmac
 import json
 import os
-import hmac
-import calendar
-from pathlib import Path
+import sqlite3
 from datetime import datetime
 from functools import wraps
+from typing import Any
 
-from hub.scanner import scan, get_db, init_db, DB_PATH, _estimate_cost, fill_cache_split
-from hub.scraper import is_authenticated, auth_browser, collect, fetch_usage
-from hub.hub_tls import tls_mode, server_ssl_context, TLSConfigError
+from flask import Flask, jsonify, render_template, request
+from flask_cors import CORS
+
+from hub.hub_tls import TLSConfigError, server_ssl_context, tls_mode
+from hub.scanner import DB_PATH, _estimate_cost, fill_cache_split, get_db, init_db, scan
+from hub.scraper import auth_browser, collect, fetch_usage, is_authenticated
 
 app = Flask(__name__)
 
@@ -19,7 +20,7 @@ try:
     _SCHEME = "http" if tls_mode() == "off" else "https"
 except TLSConfigError as e:
     raise SystemExit(f"TLS configuration error: {e}")
-_PORT = int(os.environ.get("PORT", 5000))
+_PORT = int(os.environ.get("PORT", "5000"))
 CORS(app, origins=[f"{_SCHEME}://localhost:{_PORT}", f"{_SCHEME}://127.0.0.1:{_PORT}"])
 
 REMOTE_TOKEN = os.environ.get("REMOTE_TOKEN", "")
@@ -54,7 +55,7 @@ def _set_setting(key, value):
 
 # ── Plan ─────────────────────────────────────────────────────────────────────
 
-PLAN_DETAILS = {
+PLAN_DETAILS: dict[str, dict[str, Any]] = {
     "Pro": {"monthly_usd": 20, "label": "Pro"},
     "Max5": {"monthly_usd": 100, "label": "Max (5×)"},
     "Max20": {"monthly_usd": 200, "label": "Max (20×)"},
@@ -648,7 +649,7 @@ def remote_push():
 
     return jsonify(
         {
-            "machine": machine,  # noqa: echoes back the (already capped) value
+            "machine": machine,  # echoes back the (already capped) value
             "sessions_received": len(sessions),
             "sessions_inserted": inserted_sessions,
             "turns_received": len(turns),

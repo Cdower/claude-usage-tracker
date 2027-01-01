@@ -12,13 +12,14 @@ uv run python hub/scanner.py      # one-off scan of ~/.claude/projects JSONL int
 uv run python hub/scraper.py      # fetch claude.ai usage via browser cookies, save snapshot, print JSON
 uv run python hub/hub_tls.py      # create/refresh TLS certs in certs/ without starting the hub
 python3 agent/sync_agent.py       # remote agent push (needs agent_config.json next to it)
+prek run --all-files              # every check that runs on commit
 ```
 
-Dependencies are managed with uv: exact pins in `pyproject.toml`, hashes in `uv.lock`. After changing dependencies run `uv lock`, then regenerate the pip fallback with `uv export --format requirements-txt --no-emit-project > requirements.txt` (`run.sh` uses `--locked` and refuses a stale lock).
+Dependencies are managed with uv: exact pins in `pyproject.toml`, hashes in `uv.lock`. After changing them, run `prek run --all-files`: it updates `uv.lock` and the pip fallback `requirements.txt`, which is generated, so never edit it by hand (`run.sh` uses `--locked` and refuses a stale lock).
 
-`.pre-commit-config.yaml` scans every commit for secrets (gitleaks with the extra rules in `.gitleaks.toml`, plus a block on private files). Turn it on once per clone with `prek install --allow-missing-config`; never bypass it with `--no-verify`.
+`.pre-commit-config.yaml` checks every commit: secrets (gitleaks with the extra rules in `.gitleaks.toml`, plus a block on private files), ruff lint and format, ty, shellcheck, the lock files, and basic file hygiene. Turn it on once per clone with `prek install --allow-missing-config`; never bypass it with `--no-verify`. Hooks that fix files still fail that commit: stage the fixes and commit again. gitleaks and prek come from `PATH`; the other tools are pinned in the `lint` dependency group, which the hub itself never installs. The agent is type-checked apart from the hub, as Python 3.9 (Apple's version) and with no packages installed, so a third-party import in it fails the commit.
 
-There is no test suite, linter config, or build step. Frontend is plain JS/CSS served by Flask (no bundler); the Chart.js `<script>` tag carries an SRI hash that must be updated if the version changes.
+There is no test suite or build step. Frontend is plain JS/CSS served by Flask (no bundler); the Chart.js `<script>` tag carries an SRI hash that must be updated if the version changes.
 
 Env vars read by the hub: `REMOTE_TOKEN`, `HOST` (default `127.0.0.1`), `PORT` (default 5000), `FLASK_DEBUG`, and `TLS_MODE` (`off` | `self-signed` | `custom`) with `TLS_HOSTNAMES`, `TLS_CERT_DIR`, `TLS_CERT_FILE`, `TLS_KEY_FILE`.
 
@@ -42,4 +43,3 @@ Hub-and-agent design around a single SQLite file, `usage.db` (repo root, git-ign
 - **Schema changes**: add columns via the try-`SELECT`/`except OperationalError`/`ALTER TABLE` pattern in `init_db`; remote push SQL in `app.py` must match.
 - **macOS sandbox**: `scripts/setup_mac_agent.sh` runs the agent under a deny-by-default sandbox profile. If the agent reads a new directory, writes a new file or connects anywhere else, the profile must allow it, or the job fails on macOS only.
 - The README's pricing table, API endpoint table, and `CHANGELOG.md` (Keep a Changelog format) are user-facing docs updated alongside code changes.
-
