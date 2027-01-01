@@ -3,13 +3,12 @@ Reads Claude Code JSONL transcript logs from ~/.claude/projects/.
 Adapted from phuryn/claude-usage (MIT License).
 """
 
+import glob
 import json
 import os
-import glob
 import sqlite3
+from collections import Counter, defaultdict
 from pathlib import Path
-from datetime import datetime, timezone
-from collections import defaultdict, Counter
 
 PROJECTS_DIR = Path.home() / ".claude" / "projects"
 # usage.db lives in the repository root, one level above this package.
@@ -22,16 +21,16 @@ MODEL_PRIORITY = {"fable": 4, "mythos": 4, "opus": 3, "sonnet": 2, "haiku": 1}
 # Keys must be ordered most-specific first — matching uses substring search.
 MODEL_PRICING = {
     # Fable / Mythos 5.x (cache reads are 0.025x input on 5.1 and 5.2)
-    "claude-fable-5-2":  (8.00, 40.00, 0.20),
+    "claude-fable-5-2": (8.00, 40.00, 0.20),
     "claude-mythos-5-2": (8.00, 40.00, 0.20),
-    "claude-fable-5-1":  (10.00, 50.00, 0.25),
+    "claude-fable-5-1": (10.00, 50.00, 0.25),
     "claude-mythos-5-1": (10.00, 50.00, 0.25),
-    "claude-fable-5":    (10.00, 50.00, 1.00),
-    "claude-mythos-5":   (10.00, 50.00, 1.00),
+    "claude-fable-5": (10.00, 50.00, 1.00),
+    "claude-mythos-5": (10.00, 50.00, 1.00),
     # Opus 5.x (cache reads are 0.05x input on 5.5 and 5.6)
     "claude-opus-5-6": (4.00, 20.00, 0.20),
     "claude-opus-5-5": (4.00, 20.00, 0.20),
-    "claude-opus-5":   (5.00, 25.00, 0.50),
+    "claude-opus-5": (5.00, 25.00, 0.50),
     # Opus 4.5 / 4.6 / 4.7 / 4.8
     "claude-opus-4-8": (5.00, 25.00, 0.50),
     "claude-opus-4-7": (5.00, 25.00, 0.50),
@@ -39,18 +38,18 @@ MODEL_PRICING = {
     "claude-opus-4-5": (5.00, 25.00, 0.50),
     # Opus 4.1 and Opus 4 (retired)
     "claude-opus-4-1": (15.00, 75.00, 1.50),
-    "claude-opus-4":   (15.00, 75.00, 1.50),
+    "claude-opus-4": (15.00, 75.00, 1.50),
     # Sonnet 5.x (cache reads are 0.05x input on 5.5 and 5.6)
     "claude-sonnet-5-6": (2.00, 10.00, 0.10),
     "claude-sonnet-5-5": (2.00, 10.00, 0.10),
-    "claude-sonnet-5":   (2.00, 10.00, 0.20),
+    "claude-sonnet-5": (2.00, 10.00, 0.20),
     # Sonnet 4.x
     "claude-sonnet-4": (3.00, 15.00, 0.30),
     # Haiku 5.5, prompts up to 100K tokens (see LONG_PROMPT_PRICING)
     "claude-haiku-5-5": (0.10, 0.50, 0.01),
     # Haiku 4.5, then a Haiku 4.x fallback
     "claude-haiku-4-5": (1.00, 5.00, 0.10),
-    "claude-haiku-4":   (1.00, 5.00, 0.10),
+    "claude-haiku-4": (1.00, 5.00, 0.10),
     # Haiku 3.5 (retired)
     "claude-haiku-3-5": (0.80, 4.00, 0.08),
 }
@@ -199,18 +198,20 @@ def _cache_1h_tokens(usage):
     return split["ephemeral_1h_input_tokens"] or 0
 
 
-def _estimate_cost(model, input_tokens, output_tokens, cache_read, cache_creation, cache_creation_1h=None):
+def _estimate_cost(
+    model, input_tokens, output_tokens, cache_read, cache_creation, cache_creation_1h=None
+):
     input_rate, output_rate, cache_read_rate = _model_rates(
         model, input_tokens + cache_read + cache_creation
     )
     # cache_creation_1h is None when the split is unknown; those writes get the 5-minute rate.
     one_hour = min(cache_creation_1h or 0, cache_creation)
     return (
-        (input_tokens / 1_000_000) * input_rate +
-        (output_tokens / 1_000_000) * output_rate +
-        (cache_read / 1_000_000) * cache_read_rate +
-        ((cache_creation - one_hour) / 1_000_000) * (input_rate * 1.25) +
-        (one_hour / 1_000_000) * (input_rate * 2)
+        (input_tokens / 1_000_000) * input_rate
+        + (output_tokens / 1_000_000) * output_rate
+        + (cache_read / 1_000_000) * cache_read_rate
+        + ((cache_creation - one_hour) / 1_000_000) * (input_rate * 1.25)
+        + (one_hour / 1_000_000) * (input_rate * 2)
     )
 
 
@@ -247,7 +248,7 @@ def recalculate_all_costs(conn):
     """)
     conn.execute(
         "INSERT OR REPLACE INTO settings (key, value) VALUES ('pricing_version', ?)",
-        (PRICING_VERSION,)
+        (PRICING_VERSION,),
     )
     conn.commit()
 
@@ -291,9 +292,13 @@ def parse_jsonl_file(filepath):
                     }
                 else:
                     meta = session_meta[session_id]
-                    if timestamp and (not meta["first_timestamp"] or timestamp < meta["first_timestamp"]):
+                    if timestamp and (
+                        not meta["first_timestamp"] or timestamp < meta["first_timestamp"]
+                    ):
                         meta["first_timestamp"] = timestamp
-                    if timestamp and (not meta["last_timestamp"] or timestamp > meta["last_timestamp"]):
+                    if timestamp and (
+                        not meta["last_timestamp"] or timestamp > meta["last_timestamp"]
+                    ):
                         meta["last_timestamp"] = timestamp
 
                 if rtype == "assistant":
@@ -321,7 +326,12 @@ def parse_jsonl_file(filepath):
                         session_meta[session_id]["model"] = model
 
                     cost = _estimate_cost(
-                        model, input_tokens, output_tokens, cache_read, cache_creation, cache_creation_1h
+                        model,
+                        input_tokens,
+                        output_tokens,
+                        cache_read,
+                        cache_creation,
+                        cache_creation_1h,
                     )
 
                     turn = {
@@ -351,11 +361,16 @@ def parse_jsonl_file(filepath):
 
 
 def aggregate_sessions(session_metas, turns):
-    session_stats = defaultdict(lambda: {
-        "total_input_tokens": 0, "total_output_tokens": 0,
-        "total_cache_read": 0, "total_cache_creation": 0,
-        "turn_count": 0, "model": None, "estimated_api_cost": 0,
-    })
+    session_stats = defaultdict(
+        lambda: {
+            "total_input_tokens": 0,
+            "total_output_tokens": 0,
+            "total_cache_read": 0,
+            "total_cache_creation": 0,
+            "turn_count": 0,
+            "estimated_api_cost": 0,
+        }
+    )
     session_model_counts = defaultdict(Counter)
 
     for t in turns:
@@ -369,11 +384,11 @@ def aggregate_sessions(session_metas, turns):
         if t["model"]:
             session_model_counts[t["session_id"]][t["model"]] += 1
 
-    for sid, counts in session_model_counts.items():
-        if counts:
-            session_stats[sid]["model"] = counts.most_common(1)[0][0]
-
-    return [{**meta, **session_stats[meta["session_id"]]} for meta in session_metas]
+    models = {sid: counts.most_common(1)[0][0] for sid, counts in session_model_counts.items()}
+    return [
+        {**meta, **session_stats[meta["session_id"]], "model": models.get(meta["session_id"])}
+        for meta in session_metas
+    ]
 
 
 def upsert_sessions(conn, sessions):
@@ -383,23 +398,39 @@ def upsert_sessions(conn, sessions):
         ).fetchone()
 
         if existing is None:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT INTO sessions
                     (session_id, project_name, first_timestamp, last_timestamp,
                      git_branch, total_input_tokens, total_output_tokens,
                      total_cache_read, total_cache_creation, model, turn_count, estimated_api_cost)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                s["session_id"], s["project_name"], s["first_timestamp"], s["last_timestamp"],
-                s["git_branch"], s["total_input_tokens"], s["total_output_tokens"],
-                s["total_cache_read"], s["total_cache_creation"], s["model"],
-                s["turn_count"], s.get("estimated_api_cost", 0)
-            ))
+            """,
+                (
+                    s["session_id"],
+                    s["project_name"],
+                    s["first_timestamp"],
+                    s["last_timestamp"],
+                    s["git_branch"],
+                    s["total_input_tokens"],
+                    s["total_output_tokens"],
+                    s["total_cache_read"],
+                    s["total_cache_creation"],
+                    s["model"],
+                    s["turn_count"],
+                    s.get("estimated_api_cost", 0),
+                ),
+            )
         else:
             existing_model = existing["model"]
             new_model = s["model"]
-            model_to_set = new_model if _model_priority(new_model) > _model_priority(existing_model) else existing_model
-            conn.execute("""
+            model_to_set = (
+                new_model
+                if _model_priority(new_model) > _model_priority(existing_model)
+                else existing_model
+            )
+            conn.execute(
+                """
                 UPDATE sessions SET
                     last_timestamp = MAX(last_timestamp, ?),
                     total_input_tokens = total_input_tokens + ?,
@@ -410,28 +441,48 @@ def upsert_sessions(conn, sessions):
                     estimated_api_cost = estimated_api_cost + ?,
                     model = ?
                 WHERE session_id = ?
-            """, (
-                s["last_timestamp"], s["total_input_tokens"], s["total_output_tokens"],
-                s["total_cache_read"], s["total_cache_creation"], s["turn_count"],
-                s.get("estimated_api_cost", 0), model_to_set, s["session_id"]
-            ))
+            """,
+                (
+                    s["last_timestamp"],
+                    s["total_input_tokens"],
+                    s["total_output_tokens"],
+                    s["total_cache_read"],
+                    s["total_cache_creation"],
+                    s["turn_count"],
+                    s.get("estimated_api_cost", 0),
+                    model_to_set,
+                    s["session_id"],
+                ),
+            )
 
 
 def insert_turns(conn, turns):
-    conn.executemany("""
+    conn.executemany(
+        """
         INSERT OR IGNORE INTO turns
             (session_id, timestamp, model, input_tokens, output_tokens,
              cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens,
              tool_name, cwd, message_id, estimated_api_cost)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, [
-        (t["session_id"], t["timestamp"], t["model"],
-         t["input_tokens"], t["output_tokens"],
-         t["cache_read_tokens"], t["cache_creation_tokens"], t["cache_creation_1h_tokens"],
-         t["tool_name"], t["cwd"], t.get("message_id", ""),
-         t.get("estimated_api_cost", 0))
-        for t in turns
-    ])
+    """,
+        [
+            (
+                t["session_id"],
+                t["timestamp"],
+                t["model"],
+                t["input_tokens"],
+                t["output_tokens"],
+                t["cache_read_tokens"],
+                t["cache_creation_tokens"],
+                t["cache_creation_1h_tokens"],
+                t["tool_name"],
+                t["cwd"],
+                t.get("message_id", ""),
+                t.get("estimated_api_cost", 0),
+            )
+            for t in turns
+        ],
+    )
 
 
 def fill_cache_split(conn, turn):
@@ -443,20 +494,27 @@ def fill_cache_split(conn, turn):
     if one_hour is None or not turn.get("message_id"):
         return None
     # The `!= ''` test lets SQLite use the partial index on message_id.
-    row = conn.execute("""
+    row = conn.execute(
+        """
         SELECT * FROM turns
         WHERE message_id = ? AND message_id != ''
           AND cache_creation_1h_tokens IS NULL AND cache_creation_tokens = ?
-    """, (turn["message_id"], turn.get("cache_creation_tokens") or 0)).fetchone()
+    """,
+        (turn["message_id"], turn.get("cache_creation_tokens") or 0),
+    ).fetchone()
     if row is None:
         return None
     cost = _estimate_cost(
-        row["model"], row["input_tokens"] or 0, row["output_tokens"] or 0,
-        row["cache_read_tokens"] or 0, row["cache_creation_tokens"] or 0, one_hour,
+        row["model"],
+        row["input_tokens"] or 0,
+        row["output_tokens"] or 0,
+        row["cache_read_tokens"] or 0,
+        row["cache_creation_tokens"] or 0,
+        one_hour,
     )
     conn.execute(
         "UPDATE turns SET cache_creation_1h_tokens = ?, estimated_api_cost = ? WHERE id = ?",
-        (one_hour, cost, row["id"])
+        (one_hour, cost, row["id"]),
     )
     return row["session_id"]
 
@@ -472,7 +530,9 @@ def backfill_cache_splits(conn, jsonl_files):
         for filepath in jsonl_files:
             _, turns, _ = parse_jsonl_file(filepath)
             filled += sum(1 for t in turns if fill_cache_split(conn, t))
-    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('cache_split_backfill', 'done')")
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('cache_split_backfill', 'done')"
+    )
     conn.commit()
     return filled
 
@@ -490,7 +550,9 @@ def scan(verbose=False):
         except OSError:
             continue
 
-        row = conn.execute("SELECT mtime, lines FROM processed_files WHERE path = ?", (filepath,)).fetchone()
+        row = conn.execute(
+            "SELECT mtime, lines FROM processed_files WHERE path = ?", (filepath,)
+        ).fetchone()
 
         if row and abs(row["mtime"] - mtime) < 0.01:
             stats["skipped"] += 1
@@ -512,7 +574,7 @@ def scan(verbose=False):
 
         conn.execute(
             "INSERT OR REPLACE INTO processed_files (path, mtime, lines) VALUES (?, ?, ?)",
-            (filepath, mtime, line_count)
+            (filepath, mtime, line_count),
         )
         conn.commit()
 

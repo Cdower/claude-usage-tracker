@@ -5,13 +5,13 @@ on macOS, Linux, and Windows. No login window, no headless browser.
 """
 
 import json
-import sqlite3
-import shutil
-import tempfile
 import os
+import shutil
+import sqlite3
 import sys
-from pathlib import Path
+import tempfile
 from datetime import datetime, timezone
+from pathlib import Path
 
 from curl_cffi import requests as cffi_requests
 
@@ -25,6 +25,7 @@ CHROMIUM_BROWSERS = ["chrome", "brave", "chromium", "edge"]
 
 
 # ── Firefox (direct SQLite read) ──────────────────────────────────────────────
+
 
 def _firefox_profiles_dirs():
     if sys.platform == "darwin":
@@ -72,9 +73,12 @@ def _find_firefox_cookie_db():
             if not db.exists():
                 continue
             try:
-                names = {r[0] for r in _query_cookie_db_copy(
-                    db, "SELECT name FROM moz_cookies WHERE host LIKE '%claude.ai'"
-                )}
+                names = {
+                    r[0]
+                    for r in _query_cookie_db_copy(
+                        db, "SELECT name FROM moz_cookies WHERE host LIKE '%claude.ai'"
+                    )
+                }
                 hits = len(names & SESSION_COOKIE_NAMES)
                 if hits > best_hits:
                     best_hits, best = hits, db
@@ -98,10 +102,12 @@ def _load_firefox_cookies():
 
 # ── Chromium-family (Chrome, Brave, Edge) via browser-cookie3 ─────────────────
 
+
 def _load_chromium_cookies(browser_name):
     """Return {name: value} for claude.ai cookies from a Chromium-based browser."""
     try:
         import browser_cookie3
+
         fn = getattr(browser_cookie3, browser_name, None)
         if fn is None:
             return {}
@@ -112,6 +118,7 @@ def _load_chromium_cookies(browser_name):
 
 
 # ── Unified cookie loader ─────────────────────────────────────────────────────
+
 
 def _best_cookies():
     """
@@ -146,7 +153,7 @@ def auth_browser():
 
 
 def _session():
-    cookies, browser = _best_cookies()
+    cookies, _ = _best_cookies()
     # Impersonate Firefox for TLS fingerprinting regardless of source browser —
     # curl_cffi doesn't have a Chrome profile that passes Cloudflare, and
     # Firefox impersonation works fine for all cookie sources.
@@ -183,13 +190,13 @@ def detect_plan(usage_data):
     if not extra:
         return None
     limit = extra.get("monthly_limit") or 0
-    if limit <= 2000:       # $20 → Pro
+    if limit <= 2000:  # $20 → Pro
         return "Pro"
-    if limit <= 10000:      # $100 → Max5
+    if limit <= 10000:  # $100 → Max5
         return "Max5"
-    if limit <= 20000:      # $200 → Max20
+    if limit <= 20000:  # $200 → Max20
         return "Max20"
-    return None             # Unknown — fall back to user selection
+    return None  # Unknown — fall back to user selection
 
 
 def fetch_usage():
@@ -201,16 +208,13 @@ def fetch_usage():
         return {
             "authenticated": False,
             "error": "no claude.ai session found in Firefox, Chrome, Brave, Chromium "
-                     "or Edge on the machine running the hub",
+            "or Edge on the machine running the hub",
         }
 
     try:
         session = _session()
         org_uuid = _get_org_uuid(session)
-        r = session.get(
-            f"https://claude.ai/api/organizations/{org_uuid}/usage",
-            timeout=10
-        )
+        r = session.get(f"https://claude.ai/api/organizations/{org_uuid}/usage", timeout=10)
         r.raise_for_status()
         data = r.json()
         return {
@@ -237,39 +241,46 @@ def save_snapshot(usage_data):
         val = usage_data.get(key)
         if val and isinstance(val, dict) and val.get("utilization") is not None:
             resets_at = val.get("resets_at")
-            bars.append({
-                "label": label,
-                "percentage": round(val["utilization"], 1),
-                "resetInfo": _fmt_reset(resets_at),
-            })
+            bars.append(
+                {
+                    "label": label,
+                    "percentage": round(val["utilization"], 1),
+                    "resetInfo": _fmt_reset(resets_at),
+                }
+            )
 
     extra = usage_data.get("extra_usage")
     credit_balance = None
     if extra and extra.get("utilization") is not None:
         # monthly_limit and used_credits are in cents (e.g. 2000 = $20.00)
-        used_usd  = (extra.get("used_credits",  0) or 0) / 100
+        used_usd = (extra.get("used_credits", 0) or 0) / 100
         limit_usd = (extra.get("monthly_limit", 0) or 0) / 100
-        bars.append({
-            "label": "Extra usage",
-            "percentage": round(extra["utilization"], 1),
-            "resetInfo": f"${used_usd:.2f} of ${limit_usd:.2f} used",
-        })
+        bars.append(
+            {
+                "label": "Extra usage",
+                "percentage": round(extra["utilization"], 1),
+                "resetInfo": f"${used_usd:.2f} of ${limit_usd:.2f} used",
+            }
+        )
         if limit_usd > 0:
             credit_balance = round(limit_usd - used_usd, 2)
 
     conn = sqlite3.connect(DB_PATH)
-    conn.execute("""
+    conn.execute(
+        """
         INSERT INTO web_usage_snapshots
             (timestamp, plan, email, bars_json, reset_date, credit_balance)
         VALUES (?, ?, ?, ?, ?, ?)
-    """, (
-        datetime.now().isoformat(),
-        None,
-        None,
-        json.dumps(bars),
-        None,
-        credit_balance,
-    ))
+    """,
+        (
+            datetime.now().isoformat(),
+            None,
+            None,
+            json.dumps(bars),
+            None,
+            credit_balance,
+        ),
+    )
     conn.commit()
     conn.close()
     return bars
