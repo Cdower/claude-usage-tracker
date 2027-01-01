@@ -25,6 +25,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Costs already stored are recalculated on first startup (pricing version bumped)
 
 ### Security
+- Pre-commit hooks scan every commit for secrets with gitleaks, including claude.ai session cookies, which its built-in rules miss, and refuse `.env`, `agent_config.json`, `*.db` and `certs/`
 - Self-signed CA is never silently replaced: a missing or mismatched `ca.pem` / `ca-key.pem` stops the hub with instructions; CA expiry is checked (warning in the final year, error within 30 days) and server certificates never outlive the CA
 - Certificate and key files are written atomically, and a server key that doesn't match its certificate triggers re-issue, so an interrupted renewal can't leave the hub unable to start
 

@@ -1,0 +1,16 @@
+# gitleaks' built-in rules, plus the credentials this project handles that they miss.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "claude-session-or-oauth-token"
+description = "claude.ai session cookie or Claude Code OAuth token: gives access to the account"
+regex = '''\bsk-ant-(?:sid|oat|ort)\d{2}-[A-Za-z0-9_-]{40,}'''
+keywords = ["sk-ant-"]
+
+[[rules]]
+id = "cloudflare-clearance-cookie"
+description = "Cloudflare cookie sent with claude.ai requests"
+regex = '''\b(?:cf_clearance|__cf_bm)\b["'\s:=,]{1,8}([A-Za-z0-9_.-]{40,})'''
+secretGroup = 1
+keywords = ["cf_clearance", "__cf_bm"]

@@ -1,0 +1,21 @@
+# Secret scan on every commit. Turn it on once per clone:
+#   prek install --allow-missing-config     (or: pre-commit install --allow-missing-config)
+# Needs gitleaks 8.19+ on PATH (brew install gitleaks). The hooks are local, so
+# nothing is downloaded; if gitleaks is missing the commit fails, never skips.
+repos:
+  - repo: local
+    hooks:
+      - id: gitleaks
+        name: gitleaks (staged changes)
+        entry: gitleaks git --pre-commit --staged --redact --verbose --no-banner --exit-code 1
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      # .gitignore covers these, but `git add -f` gets past it, and gitleaks
+      # can't read a SQLite file.
+      - id: private-files
+        name: no secret or private data files
+        entry: "never commit .env, agent_config.json, .agent_state.json, *.db or certs/"
+        language: fail
+        files: (^|/)(\.env(\.local)?|agent_config\.json|\.agent_state\.json|[^/]+\.db|certs/.+)$
