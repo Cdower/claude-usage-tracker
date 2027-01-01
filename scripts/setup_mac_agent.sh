@@ -3,20 +3,34 @@
 #
 #   <command that prints REMOTE_TOKEN> | scripts/setup_mac_agent.sh HUB_URL [MACHINE_NAME]
 #   scripts/setup_mac_agent.sh HUB_URL [MACHINE_NAME]     # asks for the token instead
+#   scripts/setup_mac_agent.sh                            # updates an installed agent, keeping its config
+#   scripts/setup_mac_agent.sh --web-usage [HUB_URL [MACHINE_NAME]]
 #   scripts/setup_mac_agent.sh --uninstall
 #
 # Run it as yourself, not with sudo; it asks for your password when it needs it.
 # Running it again updates the agent, token, hub URL and schedule in place.
 #
+# --web-usage also sends the plan usage bars, for a hub that has no browser
+# signed in to claude.ai. It needs uv. A second background job reads this Mac's
+# claude.ai session cookie, asks claude.ai for the usage percentages and saves
+# them to web_usage.json; the agent pushes that file. The cookie stays here.
+#
 # The schedule is a LaunchDaemon that runs as your user, not a LaunchAgent:
 # macOS local network privacy blocks LaunchAgents from LAN addresses ("No route
-# to host") and exempts LaunchDaemons (Apple TN3179).
+# to host") and exempts LaunchDaemons (Apple TN3179). The --web-usage job is the
+# opposite: it only talks to the internet, and needs your login session to read
+# Chrome's cookie key from the Keychain, so it is a LaunchAgent.
 set -euo pipefail
 
 LABEL="local.claude-usage-agent"
 PLIST="/Library/LaunchDaemons/$LABEL.plist"
 DIR="$HOME/claude-usage-tracker"
 LOG="$DIR/agent.log"
+CONFIG="$DIR/agent_config.json"
+WEB_LABEL="local.claude-usage-web"
+WEB_PLIST="$HOME/Library/LaunchAgents/$WEB_LABEL.plist"
+WEB_FILE="$DIR/web_usage.json"
+WEB_LOG="$DIR/web_usage.log"
 PYTHON="/usr/bin/python3"
 INTERVAL=900
 
@@ -28,24 +42,55 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 if [ "${1:-}" = "--uninstall" ]; then
     sudo launchctl bootout "system/$LABEL" 2>/dev/null || true
     sudo rm -f "$PLIST"
-    echo "Background job removed. $DIR still holds the agent, its config (with the token) and its state."
+    launchctl bootout "gui/$(id -u)/$WEB_LABEL" 2>/dev/null || true
+    rm -f "$WEB_PLIST" "$WEB_FILE"
+    echo "Background jobs removed. $DIR still holds the agent, its config (with the token) and its state."
     exit 0
 fi
 
-HUB_URL="${1:-}"
+WEB_USAGE=false
+if [ "${1:-}" = "--web-usage" ]; then WEB_USAGE=true; shift; fi
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+SRC="$REPO/agent/sync_agent.py"
+[ -f "$SRC" ] || die "$SRC not found; run this script from a checkout of the repository"
+"$PYTHON" -c '' 2>/dev/null || die "$PYTHON does not work; run: xcode-select --install"
+if $WEB_USAGE; then
+    command -v uv >/dev/null || die "--web-usage needs uv: https://docs.astral.sh/uv/getting-started/installation/"
+fi
+
+config_value() {
+    "$PYTHON" -c 'import json, sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]) or "")' "$CONFIG" "$1"
+}
+
+# ── Hub, machine name and token ───────────────────────────────────────────────
+KEEP_CONFIG=false
+CA_CERT=""
+if [ $# -eq 0 ] && [ -f "$CONFIG" ]; then
+    KEEP_CONFIG=true
+    HUB_URL="$(config_value hub_url)"
+    MACHINE="$(config_value machine_name)"
+    CA_CERT="$(config_value ca_cert)"
+    case "$CA_CERT" in
+        ""|/*) ;;
+        \~/*) CA_CERT="$HOME/${CA_CERT#\~/}" ;;
+        *)     CA_CERT="$DIR/$CA_CERT" ;;
+    esac
+    echo "Using the hub, token and machine name in $CONFIG."
+else
+    HUB_URL="${1:-}"
+    MACHINE="${2:-$(scutil --get ComputerName)}"
+fi
 HUB_URL="${HUB_URL%/}"
-MACHINE="${2:-$(scutil --get ComputerName)}"
-SRC="$(cd "$(dirname "$0")/.." && pwd)/agent/sync_agent.py"
 
 case "$HUB_URL" in
     http://?*|https://?*) ;;
-    *) die "usage: $0 HUB_URL [MACHINE_NAME], e.g. $0 http://hub:5000 macbook" ;;
+    *) die "usage: $0 [--web-usage] HUB_URL [MACHINE_NAME], e.g. $0 http://hub:5000 macbook" ;;
 esac
-[ -f "$SRC" ] || die "$SRC not found; run this script from a checkout of the repository"
-"$PYTHON" -c '' 2>/dev/null || die "$PYTHON does not work; run: xcode-select --install"
 
-# ── Token ─────────────────────────────────────────────────────────────────────
-if [ -t 0 ]; then
+if $KEEP_CONFIG; then
+    TOKEN="$(config_value token)"
+elif [ -t 0 ]; then
     read -rsp "REMOTE_TOKEN from the hub (input hidden): " TOKEN; echo
 else
     TOKEN="$(cat)"
@@ -56,37 +101,103 @@ case "$TOKEN" in *[!A-Za-z0-9._~+/=-]*) die "the token contains unexpected chara
 # ── Check the hub and the token before changing anything ──────────────────────
 echo "Checking $HUB_URL ..."
 # The token goes to curl on stdin so it never shows up in the process list.
+hub_post() {  # PATH BODY -> HTTP status
+    printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
+        curl -sS -m 15 -o /dev/null -w '%{http_code}' -K - ${CA_CERT:+--cacert "$CA_CERT"} \
+            -H 'Content-Type: application/json' -d "$2" "$HUB_URL$1"
+}
 # An empty push stores nothing.
-CODE="$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
-    curl -sS -m 15 -o /dev/null -w '%{http_code}' -K - \
-        -H 'Content-Type: application/json' \
-        -d '{"machine":"setup-check","sessions":[],"turns":[]}' \
-        "$HUB_URL/api/remote/push")" || die "cannot reach the hub at $HUB_URL"
+CODE="$(hub_post /api/remote/push '{"machine":"setup-check","sessions":[],"turns":[]}')" ||
+    die "cannot reach the hub at $HUB_URL"
 case "$CODE" in
     200) echo "Hub reached, token accepted." ;;
     401) die "the hub rejected the token (HTTP 401)" ;;
     *)   die "unexpected answer from the hub (HTTP $CODE)" ;;
 esac
+if $WEB_USAGE; then
+    # An empty report is refused as invalid (400) by a hub that takes them.
+    CODE="$(hub_post /api/remote/web-usage '{}')" || die "cannot reach the hub at $HUB_URL"
+    case "$CODE" in
+        400) ;;
+        404|405) die "this hub is too old for --web-usage; update the hub first" ;;
+        *)   die "unexpected answer from the hub about plan usage (HTTP $CODE)" ;;
+    esac
+fi
 
 # ── Agent and config ──────────────────────────────────────────────────────────
 umask 077
 mkdir -p "$DIR"
 cp "$SRC" "$DIR/sync_agent.py"
-printf '%s' "$TOKEN" | "$PYTHON" -c '
+if ! $KEEP_CONFIG; then
+    printf '%s' "$TOKEN" | "$PYTHON" -c '
 import json, sys
 url, machine, path = sys.argv[1:]
 with open(path, "w") as f:
     json.dump({"hub_url": url, "token": sys.stdin.read(), "machine_name": machine}, f, indent=2)
-' "$HUB_URL" "$MACHINE" "$DIR/agent_config.json"
-chmod 600 "$DIR/agent_config.json"
+' "$HUB_URL" "$MACHINE" "$CONFIG"
+fi
+chmod 600 "$CONFIG"
 echo "Installed the agent in $DIR as machine \"$MACHINE\"."
 
-# ── Background job ────────────────────────────────────────────────────────────
 TMP="$(mktemp)"
 trap 'rm -f "$TMP"' EXIT
+
+# ── Plan usage job (--web-usage) ──────────────────────────────────────────────
+if $WEB_USAGE; then
+    echo "Installing the plan usage job ..."
+    # Exact versions with hashes, from uv.lock.
+    UV_PROJECT_ENVIRONMENT="$DIR/venv" uv sync --quiet --locked --project "$REPO"
+    cp "$REPO/hub/scraper.py" "$DIR/web_usage.py"
+
+    echo "Reading plan usage from claude.ai. If macOS asks whether \"security\" may use"
+    echo "your browser's Safe Storage key, choose Always Allow, or the background job"
+    echo "will ask again every time. Firefox does not need this."
+    "$DIR/venv/bin/python" "$DIR/web_usage.py" --write "$WEB_FILE" ||
+        die "could not read plan usage (see above); check that a browser on this Mac is signed in to claude.ai"
+
+    "$PYTHON" -c '
+import plistlib, sys
+label, python, directory, out, log, interval, path = sys.argv[1:]
+with open(path, "wb") as f:
+    plistlib.dump({
+        "Label": label,
+        "ProgramArguments": [python, directory + "/web_usage.py", "--write", out],
+        "EnvironmentVariables": {"PYTHONUTF8": "1"},
+        "RunAtLoad": True,
+        "StartInterval": int(interval),
+        "ProcessType": "Background",
+        "StandardOutPath": log,
+        "StandardErrorPath": log,
+    }, f)
+' "$WEB_LABEL" "$DIR/venv/bin/python" "$DIR" "$WEB_FILE" "$WEB_LOG" "$INTERVAL" "$TMP"
+    launchctl bootout "gui/$(id -u)/$WEB_LABEL" 2>/dev/null || true
+    mkdir -p "$HOME/Library/LaunchAgents"
+    install -m 644 "$TMP" "$WEB_PLIST"
+    rm -f "$WEB_LOG"
+    for attempt in 1 2 3 4 5; do
+        launchctl bootstrap "gui/$(id -u)" "$WEB_PLIST" && break
+        [ "$attempt" -lt 5 ] || die "launchd refused $WEB_PLIST"
+        sleep 2
+    done
+
+    # Terminal could read the cookie; check that the background job can too.
+    RESULT=""
+    for _ in $(seq 1 60); do
+        RESULT="$(grep -m1 -E 'plan usage saved|ERROR|Error' "$WEB_LOG" 2>/dev/null || true)"
+        [ -n "$RESULT" ] && break
+        sleep 1
+    done
+    case "$RESULT" in
+        *"plan usage saved"*) echo "The plan usage job works." ;;
+        *) [ ! -f "$WEB_LOG" ] || cat "$WEB_LOG" >&2
+           die "the plan usage job did not work in the background; its log is $WEB_LOG" ;;
+    esac
+fi
+
+# ── Background job ────────────────────────────────────────────────────────────
 "$PYTHON" -c '
 import plistlib, sys
-label, python, directory, log, interval, user, home, path = sys.argv[1:]
+label, python, directory, log, interval, user, home, web_file, path = sys.argv[1:]
 with open(path, "wb") as f:
     plistlib.dump({
         "Label": label,
@@ -95,11 +206,13 @@ with open(path, "wb") as f:
         "EnvironmentVariables": {"HOME": home, "PYTHONUTF8": "1"},
         "RunAtLoad": True,
         "StartInterval": int(interval),
+        # Push plan usage as soon as the --web-usage job has saved it.
+        "WatchPaths": [web_file],
         "ProcessType": "Background",
         "StandardOutPath": log,
         "StandardErrorPath": log,
     }, f)
-' "$LABEL" "$PYTHON" "$DIR" "$LOG" "$INTERVAL" "$(id -un)" "$HOME" "$TMP"
+' "$LABEL" "$PYTHON" "$DIR" "$LOG" "$INTERVAL" "$(id -un)" "$HOME" "$WEB_FILE" "$TMP"
 
 echo "Installing the background job (macOS asks for your password) ..."
 sudo launchctl bootout "system/$LABEL" 2>/dev/null || true
@@ -139,3 +252,4 @@ echo
 echo "Done. This Mac syncs every 15 minutes."
 echo "  Dashboard: $HUB_URL"
 echo "  Log:       $LOG"
+if $WEB_USAGE; then echo "  Plan usage log: $WEB_LOG"; fi

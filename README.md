@@ -31,7 +31,7 @@ Built for individual **Pro** and **Max** plan subscribers who want visibility in
 |--------|-----------------|--------------|
 | `~/.claude/projects/**/*.jsonl` | Per-turn token counts, models, projects, timestamps | Read locally on each machine |
 | `claude.ai/api/organizations/{uuid}/usage` | Plan utilization % for all quota windows and extra usage credits | Authenticated HTTP using your browser's session cookies |
-| Remote agents | JSONL data from other machines (laptop, etc.) | Token-authenticated HTTP push to the hub |
+| Remote agents | JSONL data from other machines (laptop, etc.), and optionally plan utilization for a hub with no browser | Token-authenticated HTTP push to the hub |
 
 ### Architecture
 
@@ -141,10 +141,28 @@ python3 ~/claude-usage-tracker/sync_agent.py
 
 ```bash
 scripts/setup_mac_agent.sh http://YOUR_HUB_HOST:5000 macbook   # asks for REMOTE_TOKEN; it can also be piped in
-scripts/setup_mac_agent.sh --uninstall                         # removes the background job
+scripts/setup_mac_agent.sh                                     # updates an installed agent, keeping its config
+scripts/setup_mac_agent.sh --uninstall                         # removes the background jobs
 ```
 
 It installs a LaunchDaemon that runs as your user, so it asks for your password once. A LaunchAgent would not work: macOS local network privacy blocks LaunchAgents from LAN addresses (`No route to host`), and a short-lived script never triggers the permission prompt. The script does not set `ca_cert`; for a self-signed hub, follow the manual steps.
+
+#### Plan usage from your Mac
+
+The plan usage bars need a browser signed in to claude.ai. If the hub runs on a server or in a container, it has none, but your Mac can supply them. Update the hub first, then on the Mac (needs [uv](https://docs.astral.sh/uv/)):
+
+```bash
+scripts/setup_mac_agent.sh --web-usage                                     # agent already installed
+scripts/setup_mac_agent.sh --web-usage http://YOUR_HUB_HOST:5000 macbook   # first install
+```
+
+This adds a second background job that runs every 15 minutes while you are logged in. It reads the claude.ai session cookie from Firefox, Chrome, Brave, Chromium or Edge, asks claude.ai for your plan usage and saves the result to `~/claude-usage-tracker/web_usage.json`. The sync agent pushes that file. It holds only percentages, reset times and extra-usage amounts: the cookie and your organization ID never leave the Mac.
+
+For Chrome, Brave, Chromium and Edge, macOS asks whether `security` may use the browser's "Safe Storage" key. The background job needs **Always Allow**, which also lets any other program you run read that key through `security` without asking. Firefox needs no such permission and is tried first, so signing in to claude.ai there avoids it.
+
+**Sync Now** can't reach into your Mac; it shows when the Mac last fetched. While the Mac is asleep the bars keep their last values, with the time they are from.
+
+On another system, run `hub/scraper.py --write web_usage.json` from a scheduled job, with the hub's Python dependencies installed, and put the file next to `sync_agent.py`.
 
 ---
 
@@ -224,7 +242,7 @@ Agents always verify the hub's certificate and hostname. The agent prints a warn
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/` | Dashboard UI |
-| `GET` | `/api/auth/status` | Auth status and which browser provided the session |
+| `GET` | `/api/auth/status` | Auth status and which browser provided the session; `remote` is the last plan usage report from an agent |
 | `POST` | `/api/sync` | Scan local JSONL + fetch live usage from claude.ai |
 | `GET` | `/api/plan` | Detected or selected plan with per-plan comparison data |
 | `POST` | `/api/plan` | Set plan manually (persisted to DB) |
@@ -237,6 +255,7 @@ Agents always verify the hub's certificate and hostname. The agent prints a warn
 | `GET` | `/api/plan-comparison` | This-month API equivalent vs. each plan |
 | `GET` | `/api/machines` | All machines that have pushed data, with last-seen time |
 | `POST` | `/api/remote/push` | Receive JSONL data from a remote agent (Bearer token required) |
+| `POST` | `/api/remote/web-usage` | Receive plan usage fetched on an agent machine, or why the fetch failed (Bearer token required) |
 
 ---
 
@@ -298,6 +317,7 @@ The hub exposes `/api/remote/push` protected by a Bearer token. The `sync_agent.
 2. Parses sessions and turns incrementally (only new lines since last run)
 3. POSTs the data to the hub
 4. Saves local state so it never re-sends the same data
+5. Pushes `web_usage.json` to `/api/remote/web-usage` if that file is next to it (see [Plan usage from your Mac](#plan-usage-from-your-mac))
 
 If the push fails (hub unreachable), the agent does not advance its state pointer — data will be retried on the next cron run.
 
@@ -324,7 +344,7 @@ This project is designed for personal, local-network use. The following hardenin
 - Traffic between agents and the hub can be encrypted with TLS (`TLS_MODE=self-signed` or `custom`; see [TLS](#tls)). Agents verify the hub's certificate and hostname. Enable TLS whenever agents reach the hub over a network, otherwise the token and usage data travel in clear text.
 
 **Browser cookie access**
-- Cookie reading is read-only and entirely local — no credentials are stored by this app or transmitted anywhere beyond claude.ai itself.
+- Cookie reading is read-only and entirely local — no credentials are stored by this app or transmitted anywhere beyond claude.ai itself. That includes agents that send plan usage: the hub gets percentages, never the cookie.
 - Temporary copies of the browser cookie database are made in a private (0700) temporary directory that is always removed, including when reading fails.
 
 **Supply chain**

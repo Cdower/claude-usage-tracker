@@ -6,11 +6,13 @@ import os
 import hmac
 import calendar
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import wraps
 
 from hub.scanner import scan, get_db, init_db, DB_PATH, _estimate_cost, fill_cache_split
-from hub.scraper import is_authenticated, auth_browser, collect, fetch_usage
+from hub.scraper import (
+    is_authenticated, auth_browser, collect, fetch_usage, save_snapshot, _fmt_reset,
+)
 from hub.hub_tls import tls_mode, server_ssl_context, TLSConfigError
 
 app = Flask(__name__)
@@ -128,7 +130,11 @@ def require_token(f):
 @app.get("/api/auth/status")
 def auth_status():
     browser = auth_browser()
-    return jsonify({"authenticated": browser is not None, "browser": browser})
+    return jsonify({
+        "authenticated": browser is not None,
+        "browser": browser,
+        "remote": _remote_web_usage(),
+    })
 
 
 
@@ -137,7 +143,7 @@ def auth_status():
 @app.post("/api/sync")
 def sync():
     # When the claude.ai fetch fails, web["error"] says why; the dashboard shows it.
-    return jsonify({"local": scan(), "web": collect()})
+    return jsonify({"local": scan(), "web": collect(), "remote": _remote_web_usage()})
 
 
 # ── Local JSONL stats ─────────────────────────────────────────────────────────
@@ -281,6 +287,12 @@ def stats_projects():
 
 # ── Web usage (scraped from claude.ai) ───────────────────────────────────────
 
+def _remote_web_usage():
+    """The last plan usage report from an agent, {machine, fetched_at, error}, or None."""
+    raw = _get_setting("remote_web_usage")
+    return json.loads(raw) if raw else None
+
+
 @app.get("/api/web-usage/latest")
 def web_usage_latest():
     conn = _db()
@@ -294,6 +306,12 @@ def web_usage_latest():
     data = dict(row)
     data["bars"] = json.loads(data["bars_json"] or "[]")
     del data["bars_json"]
+    for bar in data["bars"]:
+        # Count down from now, not from when the snapshot was taken.
+        if bar.get("resets_at"):
+            bar["resetInfo"] = _fmt_reset(bar["resets_at"])
+    # timestamp has no offset; browsers in another time zone need one.
+    data["fetched_at"] = datetime.fromisoformat(data["timestamp"]).astimezone().isoformat()
     return jsonify(data)
 
 
@@ -589,6 +607,36 @@ def remote_push():
         "turns_received": len(turns),
         "turns_inserted": inserted_turns,
     })
+
+
+@app.post("/api/remote/web-usage")
+@require_token
+def remote_web_usage():
+    """
+    Accept plan usage that an agent machine fetched from claude.ai, for hubs
+    with no signed-in browser of their own.
+    Body: { "machine": "laptop", "fetched_at": ISO time with offset,
+            "usage": {...} or "error": "why the fetch failed" }
+    """
+    if request.content_length is None or request.content_length > 64 * 1024:
+        return jsonify({"error": "Payload too large or of unknown size"}), 413
+    try:
+        body = request.get_json(force=True)
+        machine = str(body["machine"])[:64]
+        fetched_at = datetime.fromisoformat(body["fetched_at"])
+        if fetched_at.tzinfo is None:
+            raise ValueError("fetched_at has no UTC offset")
+        # A clock that runs ahead must not hide later snapshots.
+        fetched_at = min(fetched_at, datetime.now(timezone.utc))
+        error = str(body["error"])[:300] if body.get("error") else None
+        bars = [] if error else save_snapshot(body["usage"], fetched_at, machine)
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        return jsonify({"error": f"Invalid plan usage: {e}"}), 400
+
+    _set_setting("remote_web_usage", json.dumps({
+        "machine": machine, "fetched_at": fetched_at.isoformat(), "error": error,
+    }))
+    return jsonify({"machine": machine, "bars": len(bars)})
 
 
 @app.get("/api/machines")

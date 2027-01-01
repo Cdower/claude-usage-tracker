@@ -23,6 +23,9 @@ agent_config.json:
   ca_cert is optional: the path (absolute, or relative to this script) to the
   hub's CA certificate when the hub runs with TLS_MODE=self-signed. Omit it when
   the hub uses a publicly trusted certificate or plain HTTP.
+
+Plan usage (optional): if web_usage.json is next to this script, it is pushed
+too. hub/scraper.py --write creates it; this script never reads cookies.
 """
 
 import json
@@ -41,6 +44,7 @@ from collections import defaultdict, Counter
 
 CONFIG_PATH = Path(__file__).parent / "agent_config.json"
 STATE_PATH  = Path(__file__).parent / ".agent_state.json"
+WEB_USAGE_PATH = Path(__file__).parent / "web_usage.json"
 
 
 def _claude_projects_dirs():
@@ -345,16 +349,10 @@ def aggregate(session_metas, turns):
 
 # ── Push to hub ───────────────────────────────────────────────────────────────
 
-def push(hub_url, token, machine_name, sessions, turns, ssl_context=None):
-    payload = json.dumps({
-        "machine": machine_name,
-        "sessions": sessions,
-        "turns": turns,
-    }).encode()
-
+def post(hub_url, path, token, body, ssl_context=None):
     req = urllib.request.Request(
-        f"{hub_url.rstrip('/')}/api/remote/push",
-        data=payload,
+        f"{hub_url.rstrip('/')}{path}",
+        data=json.dumps(body).encode(),
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {token}",
@@ -369,6 +367,40 @@ def push(hub_url, token, machine_name, sessions, turns, ssl_context=None):
         raise RuntimeError(f"HTTP {e.code}: {body}")
 
 
+def push(hub_url, token, machine_name, sessions, turns, ssl_context=None):
+    return post(hub_url, "/api/remote/push", token, {
+        "machine": machine_name,
+        "sessions": sessions,
+        "turns": turns,
+    }, ssl_context)
+
+
+def push_web_usage(cfg, state, ssl_context=None):
+    """
+    Push the plan usage saved in web_usage.json, once per fetch. Call it before
+    the logs are parsed: it saves the state, which must not yet say that logs
+    were sent.
+    """
+    if not WEB_USAGE_PATH.exists():
+        return
+    try:
+        with open(WEB_USAGE_PATH, encoding="utf-8") as f:
+            snapshot = json.load(f)
+        if snapshot["fetched_at"] == state.get("web_usage_pushed"):
+            return
+        post(cfg["hub_url"], "/api/remote/web-usage", cfg["token"],
+             {**snapshot, "machine": cfg["machine_name"]}, ssl_context)
+    except Exception as e:
+        print(f"✗ Plan usage not pushed: {e}")
+        return
+    state["web_usage_pushed"] = snapshot["fetched_at"]
+    save_state(state)
+    if snapshot.get("error"):
+        print(f"✓ Told the hub that the plan usage fetch failed: {snapshot['error']}")
+    else:
+        print(f"✓ Pushed plan usage fetched at {snapshot['fetched_at']}")
+
+
 # ── Main ─────────────────────────────────────────────────────────────────────
 
 def main():
@@ -379,6 +411,8 @@ def main():
     token        = cfg["token"]
     machine_name = cfg["machine_name"]
     ssl_context  = ssl_context_for(hub_url, cfg.get("ca_cert"))
+
+    push_web_usage(cfg, state, ssl_context)
 
     jsonl_files = sorted(
         f for d in PROJECTS_DIRS
