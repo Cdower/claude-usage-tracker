@@ -136,9 +136,8 @@ def auth_status():
 
 @app.post("/api/sync")
 def sync():
-    local = scan()
-    web = collect() if is_authenticated() else {"authenticated": False}
-    return jsonify({"local": local, "web": web})
+    # When the claude.ai fetch fails, web["error"] says why; the dashboard shows it.
+    return jsonify({"local": scan(), "web": collect()})
 
 
 # ── Local JSONL stats ─────────────────────────────────────────────────────────
@@ -290,7 +289,8 @@ def web_usage_latest():
     """).fetchone()
     conn.close()
     if not row:
-        return jsonify({"error": "No web usage data. Login and sync first."}), 404
+        # Normal until the first successful claude.ai fetch, so not an error.
+        return jsonify({"timestamp": None, "bars": []})
     data = dict(row)
     data["bars"] = json.loads(data["bars_json"] or "[]")
     del data["bars_json"]

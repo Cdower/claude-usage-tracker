@@ -26,6 +26,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `sync_agent.py` still priced Opus 4.5+ at $15/$75 and Haiku 4.5 at $0.80/$4, overstating costs from remote machines; its table now matches the hub's
 - The hub now prices pushed turns itself from token counts instead of trusting the cost sent by the agent, so agents that haven't been updated can't report wrong costs
 - Costs already stored are recalculated on first startup (pricing version bumped)
+- **Sync Now** looked like it did nothing when claude.ai usage couldn't be fetched. The dashboard now shows the result of each sync, including why the claude.ai fetch failed, and no longer says "Last synced" when the sync itself failed
+- `/api/web-usage/latest` returned 404 until the first claude.ai snapshot, which showed up as an error in the browser console. It now returns 200 with an empty `bars` list and a null `timestamp`
 
 ### Security
 - Pre-commit hooks scan every commit for secrets with gitleaks, including claude.ai session cookies, which its built-in rules miss, and refuse `.env`, `agent_config.json`, `*.db` and `certs/`
