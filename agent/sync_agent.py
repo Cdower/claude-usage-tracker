@@ -27,34 +27,37 @@ agent_config.json:
 
 import json
 import os
-import glob
-import ssl
 import sys
-import urllib.parse
-import urllib.request
-import urllib.error
-from pathlib import Path
-from datetime import datetime
 from collections import defaultdict, Counter
+
+# Most runs find nothing new, so they should cost next to nothing: ssl, socket and
+# urllib are imported only where a run needs them, and pathlib not at all.
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
-CONFIG_PATH = Path(__file__).parent / "agent_config.json"
-STATE_PATH  = Path(__file__).parent / ".agent_state.json"
+AGENT_DIR   = os.path.dirname(os.path.abspath(__file__))
+CONFIG_PATH = os.path.join(AGENT_DIR, "agent_config.json")
+STATE_PATH  = os.path.join(AGENT_DIR, ".agent_state.json")
+
+# Turns per push. Bounds memory, and keeps a large backlog under the hub's
+# limits (10 MB, 5,000 sessions and 50,000 turns per request).
+MAX_BATCH = 5_000
 
 
 def _claude_projects_dirs():
     """Claude Code writes JSONL logs here, across all platforms."""
-    dirs = [Path.home() / ".claude" / "projects"]
+    home = os.path.expanduser("~")
+    dirs = [os.path.join(home, ".claude", "projects")]
     if sys.platform == "darwin":
-        dirs.append(
-            Path.home() / "Library" / "Developer" / "Xcode"
-            / "CodingAssistant" / "ClaudeAgentConfig" / "projects"
-        )
+        # scripts/setup_mac_agent.sh gives the background job access to these two only.
+        dirs.append(os.path.join(
+            home, "Library", "Developer", "Xcode",
+            "CodingAssistant", "ClaudeAgentConfig", "projects"
+        ))
     if sys.platform == "win32":
         appdata = os.environ.get("APPDATA", "")
         if appdata:
-            dirs.append(Path(appdata) / "Claude" / "projects")
+            dirs.append(os.path.join(appdata, "Claude", "projects"))
     return dirs
 
 
@@ -111,7 +114,7 @@ MODEL_PRIORITY = {"fable": 4, "mythos": 4, "opus": 3, "sonnet": 2, "haiku": 1}
 
 
 def load_config():
-    if not CONFIG_PATH.exists():
+    if not os.path.exists(CONFIG_PATH):
         print(f"ERROR: {CONFIG_PATH} not found. Create it with hub_url, token, machine_name.")
         raise SystemExit(1)
     with open(CONFIG_PATH) as f:
@@ -121,13 +124,11 @@ def load_config():
             print(f"ERROR: '{key}' missing from {CONFIG_PATH}")
             raise SystemExit(1)
     if cfg.get("ca_cert"):
-        ca = Path(cfg["ca_cert"]).expanduser()
-        if not ca.is_absolute():
-            ca = CONFIG_PATH.parent / ca
-        if not ca.is_file():
+        ca = os.path.join(AGENT_DIR, os.path.expanduser(cfg["ca_cert"]))
+        if not os.path.isfile(ca):
             print(f"ERROR: ca_cert '{ca}' not found")
             raise SystemExit(1)
-        cfg["ca_cert"] = str(ca)
+        cfg["ca_cert"] = ca
     return cfg
 
 
@@ -137,8 +138,10 @@ def ssl_context_for(hub_url, ca_cert=None):
     Certificates are always verified: against ca_cert when given (self-signed
     hub), otherwise against the system trust store.
     """
-    parsed = urllib.parse.urlparse(hub_url)
+    from urllib.parse import urlparse
+    parsed = urlparse(hub_url)
     if parsed.scheme == "https":
+        import ssl
         return ssl.create_default_context(cafile=ca_cert)
     if parsed.scheme != "http":
         print(f"ERROR: hub_url must start with http:// or https:// (got '{hub_url}')")
@@ -151,16 +154,67 @@ def ssl_context_for(hub_url, ca_cert=None):
     return None
 
 
+def hub_error(hub_url):
+    """Return why the hub can't be reached, or None if it accepts connections."""
+    import socket
+    from urllib.parse import urlparse
+    parsed = urlparse(hub_url)
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        socket.create_connection((parsed.hostname, port), timeout=5).close()
+    except OSError as e:
+        return e
+    return None
+
+
 def load_state():
-    if STATE_PATH.exists():
+    """
+    Return {filepath: {"mtime": float, "offset": int}}: how far each log was pushed.
+    "mtime" is missing while a log is only partly pushed. Entries written by older
+    agents have "lines" instead of "offset"; once such a log changes it is read
+    again from the start, and the hub ignores the turns it already has.
+    """
+    try:
         with open(STATE_PATH) as f:
-            return json.load(f)
-    return {"processed": {}}   # {filepath: {"mtime": float, "lines": int}}
+            return json.load(f)["processed"]
+    except FileNotFoundError:
+        return {}
+    except (ValueError, KeyError, TypeError) as e:
+        print(f"WARNING: {STATE_PATH} is unreadable ({e}); sending everything again.")
+        return {}
 
 
-def save_state(state):
-    with open(STATE_PATH, "w") as f:
-        json.dump(state, f, indent=2)
+def save_state(processed):
+    # Replace the file in one step, so an interrupted run can't leave half of it.
+    tmp = f"{STATE_PATH}.tmp"
+    with open(tmp, "w") as f:
+        json.dump({"processed": processed}, f, separators=(",", ":"))
+    os.replace(tmp, STATE_PATH)
+
+
+def find_logs():
+    """Return {filepath: mtime} for every JSONL log under PROJECTS_DIRS."""
+    logs = {}
+    pending = list(PROJECTS_DIRS)
+    while pending:
+        directory = pending.pop()
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if entry.name.startswith(".") or entry.name == "tool-results":
+                        continue  # tool-results holds saved command output, never logs
+                    if entry.name.endswith(".jsonl"):
+                        try:
+                            logs[entry.path] = os.path.getmtime(entry.path)
+                        except OSError:
+                            pass  # deleted since it was listed
+                    elif entry.is_dir():
+                        pending.append(entry.path)
+        except FileNotFoundError:
+            pass  # not every directory exists on every machine
+        except OSError as e:
+            print(f"  Warning: cannot list {directory}: {e}")
+    return logs
 
 
 # ── JSONL parsing (mirrors hub/scanner.py, stdlib only) ───────────────────────────
@@ -219,102 +273,118 @@ def _project_name(cwd):
     return "/".join(parts[-2:]) if len(parts) >= 2 else parts[-1] or "unknown"
 
 
-def parse_jsonl(filepath, skip_lines=0):
-    """Parse a JSONL file, skipping already-processed lines. Returns (session_metas, turns, line_count)."""
+def parse_jsonl(filepath, offset=0, max_turns=MAX_BATCH):
+    """
+    Parse a JSONL log from a byte offset, stopping after max_turns turns.
+    Returns (session_metas, turns, new_offset, reached_end).
+    """
     seen_messages = {}
     turns_no_id = []
     session_meta = {}
-    line_count = 0
+    reached_end = True
 
-    try:
-        with open(filepath, encoding="utf-8", errors="replace") as f:
-            for line_count, line in enumerate(f, 1):
-                if line_count <= skip_lines:
-                    continue
-                line = line.strip()
-                if not line:
-                    continue
+    with open(filepath, "rb") as f:
+        if offset:
+            # Start over if the log was rewritten: the offset must follow a newline.
+            f.seek(offset - 1)
+            if f.read(1) != b"\n":
+                f.seek(0)
+                offset = 0
+
+        for line in f:
+            if not line.endswith(b"\n"):
+                break  # still being written; read it next time
+
+            # Most bytes are in other record types, so skip those without decoding them.
+            # Quotes inside JSON strings are escaped, so text can't match by accident.
+            record = None
+            if b'"assistant"' in line or b'"user"' in line:
                 try:
-                    record = json.loads(line)
-                except json.JSONDecodeError:
+                    record = json.loads(line.decode("utf-8", "replace"))
+                except ValueError:
+                    pass
+            if not isinstance(record, dict):
+                record = {}
+
+            rtype = record.get("type")
+            msg = (record.get("message") or {}) if rtype == "assistant" else {}
+            if (len(seen_messages) + len(turns_no_id) >= max_turns
+                    and msg and msg.get("id") not in seen_messages):
+                reached_end = False
+                break
+
+            offset += len(line)
+            if rtype not in ("assistant", "user"):
+                continue
+
+            session_id = record.get("sessionId")
+            if not session_id:
+                continue
+
+            timestamp = record.get("timestamp") or ""
+            cwd = record.get("cwd", "")
+
+            if session_id not in session_meta:
+                session_meta[session_id] = {
+                    "session_id": session_id,
+                    "project_name": _project_name(cwd),
+                    "first_timestamp": timestamp,
+                    "last_timestamp": timestamp,
+                    "git_branch": record.get("gitBranch", ""),
+                    "model": None,
+                }
+            else:
+                m = session_meta[session_id]
+                if timestamp:
+                    if not m["first_timestamp"] or timestamp < m["first_timestamp"]:
+                        m["first_timestamp"] = timestamp
+                    if not m["last_timestamp"] or timestamp > m["last_timestamp"]:
+                        m["last_timestamp"] = timestamp
+
+            if rtype == "assistant":
+                usage   = msg.get("usage") or {}
+                model   = msg.get("model", "")
+                msg_id  = msg.get("id", "")
+
+                inp  = usage.get("input_tokens", 0) or 0
+                out  = usage.get("output_tokens", 0) or 0
+                cr   = usage.get("cache_read_input_tokens", 0) or 0
+                cc   = usage.get("cache_creation_input_tokens", 0) or 0
+                cc1h = _cache_1h_tokens(usage)
+
+                if inp + out + cr + cc == 0:
                     continue
 
-                rtype = record.get("type")
-                if rtype not in ("assistant", "user"):
-                    continue
+                tool_name = None
+                for item in msg.get("content") or []:
+                    if isinstance(item, dict) and item.get("type") == "tool_use":
+                        tool_name = item.get("name")
+                        break
 
-                session_id = record.get("sessionId")
-                if not session_id:
-                    continue
+                if model:
+                    session_meta[session_id]["model"] = model
 
-                timestamp = record.get("timestamp", "")
-                cwd = record.get("cwd", "")
-
-                if session_id not in session_meta:
-                    session_meta[session_id] = {
-                        "session_id": session_id,
-                        "project_name": _project_name(cwd),
-                        "first_timestamp": timestamp,
-                        "last_timestamp": timestamp,
-                        "git_branch": record.get("gitBranch", ""),
-                        "model": None,
-                    }
+                turn = {
+                    "session_id": session_id,
+                    "timestamp": timestamp,
+                    "model": model,
+                    "input_tokens": inp,
+                    "output_tokens": out,
+                    "cache_read_tokens": cr,
+                    "cache_creation_tokens": cc,
+                    "cache_creation_1h_tokens": cc1h,
+                    "tool_name": tool_name,
+                    "cwd": cwd,
+                    "message_id": msg_id,
+                    "estimated_api_cost": _estimate_cost(model, inp, out, cr, cc, cc1h),
+                }
+                if msg_id:
+                    seen_messages[msg_id] = turn
                 else:
-                    m = session_meta[session_id]
-                    if timestamp:
-                        if not m["first_timestamp"] or timestamp < m["first_timestamp"]:
-                            m["first_timestamp"] = timestamp
-                        if not m["last_timestamp"] or timestamp > m["last_timestamp"]:
-                            m["last_timestamp"] = timestamp
-
-                if rtype == "assistant":
-                    msg     = record.get("message", {})
-                    usage   = msg.get("usage", {})
-                    model   = msg.get("model", "")
-                    msg_id  = msg.get("id", "")
-
-                    inp  = usage.get("input_tokens", 0) or 0
-                    out  = usage.get("output_tokens", 0) or 0
-                    cr   = usage.get("cache_read_input_tokens", 0) or 0
-                    cc   = usage.get("cache_creation_input_tokens", 0) or 0
-                    cc1h = _cache_1h_tokens(usage)
-
-                    if inp + out + cr + cc == 0:
-                        continue
-
-                    tool_name = None
-                    for item in msg.get("content", []):
-                        if isinstance(item, dict) and item.get("type") == "tool_use":
-                            tool_name = item.get("name")
-                            break
-
-                    if model:
-                        session_meta[session_id]["model"] = model
-
-                    turn = {
-                        "session_id": session_id,
-                        "timestamp": timestamp,
-                        "model": model,
-                        "input_tokens": inp,
-                        "output_tokens": out,
-                        "cache_read_tokens": cr,
-                        "cache_creation_tokens": cc,
-                        "cache_creation_1h_tokens": cc1h,
-                        "tool_name": tool_name,
-                        "cwd": cwd,
-                        "message_id": msg_id,
-                        "estimated_api_cost": _estimate_cost(model, inp, out, cr, cc, cc1h),
-                    }
-                    if msg_id:
-                        seen_messages[msg_id] = turn
-                    else:
-                        turns_no_id.append(turn)
-
-    except Exception as e:
-        print(f"  Warning reading {filepath}: {e}")
+                    turns_no_id.append(turn)
 
     turns = turns_no_id + list(seen_messages.values())
-    return list(session_meta.values()), turns, line_count
+    return list(session_meta.values()), turns, offset, reached_end
 
 
 def aggregate(session_metas, turns):
@@ -346,6 +416,8 @@ def aggregate(session_metas, turns):
 # ── Push to hub ───────────────────────────────────────────────────────────────
 
 def push(hub_url, token, machine_name, sessions, turns, ssl_context=None):
+    import urllib.error
+    import urllib.request
     payload = json.dumps({
         "machine": machine_name,
         "sessions": sessions,
@@ -371,78 +443,81 @@ def push(hub_url, token, machine_name, sessions, turns, ssl_context=None):
 
 # ── Main ─────────────────────────────────────────────────────────────────────
 
-def main():
-    cfg   = load_config()
-    state = load_state()
-
-    hub_url      = cfg["hub_url"]
-    token        = cfg["token"]
-    machine_name = cfg["machine_name"]
-    ssl_context  = ssl_context_for(hub_url, cfg.get("ca_cert"))
-
-    jsonl_files = sorted(
-        f for d in PROJECTS_DIRS
-        for f in glob.glob(str(d / "**" / "*.jsonl"), recursive=True)
-    )
-    if not jsonl_files:
-        print(f"No JSONL files found in: {', '.join(str(d) for d in PROJECTS_DIRS)}")
-        return
-
-    all_sessions = {}   # session_id -> merged session dict
-    all_turns    = []
-
-    changed = False
-    for filepath in jsonl_files:
-        try:
-            mtime = os.path.getmtime(filepath)
-        except OSError:
+def merge_sessions(all_sessions, sessions):
+    """Add one log's sessions to all_sessions ({session_id: session})."""
+    for s in sessions:
+        existing = all_sessions.setdefault(s["session_id"], s)
+        if existing is s:
             continue
+        for key in ("total_input_tokens", "total_output_tokens", "total_cache_read",
+                    "total_cache_creation", "turn_count", "estimated_api_cost"):
+            existing[key] += s[key]
+        if s["last_timestamp"] > existing["last_timestamp"]:
+            existing["last_timestamp"] = s["last_timestamp"]
+        if _model_priority(s["model"]) > _model_priority(existing["model"]):
+            existing["model"] = s["model"]
 
-        prev = state["processed"].get(filepath, {})
-        if prev.get("mtime") and abs(prev["mtime"] - mtime) < 0.01:
-            continue  # unchanged
 
-        skip_lines = prev.get("lines", 0) if prev else 0
-        session_metas, turns, line_count = parse_jsonl(filepath, skip_lines=skip_lines)
+def main():
+    os.umask(0o077)  # the state file names every project
+    cfg       = load_config()
+    processed = load_state()
 
-        if turns or session_metas:
-            sessions = aggregate(session_metas, turns)
-            for s in sessions:
-                sid = s["session_id"]
-                if sid not in all_sessions:
-                    all_sessions[sid] = s
-                else:
-                    # Merge: accumulate tokens
-                    existing = all_sessions[sid]
-                    existing["total_input_tokens"]   += s["total_input_tokens"]
-                    existing["total_output_tokens"]  += s["total_output_tokens"]
-                    existing["total_cache_read"]     += s["total_cache_read"]
-                    existing["total_cache_creation"] += s["total_cache_creation"]
-                    existing["turn_count"]           += s["turn_count"]
-                    existing["estimated_api_cost"]   += s["estimated_api_cost"]
-                    if s.get("last_timestamp", "") > existing.get("last_timestamp", ""):
-                        existing["last_timestamp"] = s["last_timestamp"]
-                    if _model_priority(s.get("model")) > _model_priority(existing.get("model")):
-                        existing["model"] = s["model"]
-            all_turns.extend(turns)
-
-        state["processed"][filepath] = {"mtime": mtime, "lines": line_count}
-        changed = True
-
+    logs = find_logs()
+    if not logs:
+        print(f"No JSONL files found in: {', '.join(PROJECTS_DIRS)}")
+        return
+    changed = sorted(f for f, mtime in logs.items() if processed.get(f, {}).get("mtime") != mtime)
     if not changed:
         print("Nothing new to push.")
         return
 
-    sessions_list = list(all_sessions.values())
-    print(f"Pushing {len(sessions_list)} sessions, {len(all_turns)} turns → {hub_url} ...")
+    # Check the hub before reading any log: a laptop away from home would
+    # otherwise parse the same growing backlog on every run.
+    hub_url     = cfg["hub_url"]
+    ssl_context = ssl_context_for(hub_url, cfg.get("ca_cert"))
+    error = hub_error(hub_url)
+    if error:
+        print(f"✗ Hub not reachable, will retry on the next run: {error}")
+        return
+
+    # Forget logs that Claude Code has deleted.
+    processed = {f: p for f, p in processed.items() if f in logs}
+    sessions, turns, progress = {}, [], {}
+
+    def send():
+        if sessions:
+            print(f"Pushing {len(sessions)} sessions, {len(turns)} turns → {hub_url} ...")
+            result = push(hub_url, cfg["token"], cfg["machine_name"],
+                          list(sessions.values()), turns, ssl_context)
+            print(f"✓ {result}")
+        processed.update(progress)
+        save_state(processed)
+        sessions.clear()
+        turns.clear()
+        progress.clear()
 
     try:
-        result = push(hub_url, token, machine_name, sessions_list, all_turns, ssl_context)
-        print(f"✓ {result}")
-        save_state(state)
+        for filepath in changed:
+            offset, reached_end = processed.get(filepath, {}).get("offset", 0), False
+            while not reached_end:
+                try:
+                    metas, new_turns, offset, reached_end = parse_jsonl(
+                        filepath, offset, MAX_BATCH - len(turns))
+                except Exception as e:
+                    print(f"  Warning reading {filepath}: {e}")
+                    break  # skip this log only; it is retried on the next run
+                merge_sessions(sessions, aggregate(metas, new_turns))
+                turns.extend(new_turns)
+                progress[filepath] = {"offset": offset}
+                if reached_end:
+                    progress[filepath]["mtime"] = logs[filepath]
+                if max(len(turns), len(sessions)) >= MAX_BATCH:
+                    send()
+        send()
     except Exception as e:
+        # Batches already accepted are saved; the rest is retried on the next run.
         print(f"✗ Push failed: {e}")
-        # Don't save state so we retry next run
 
 
 if __name__ == "__main__":
