@@ -15,6 +15,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Cache-write splits for turns already stored are recovered from logs that still exist: automatically on the hub's own machine, and by running an updated agent once without its state file on remote machines (see README). Turns whose logs are gone keep the 1.25× rate
 - Haiku 5.5's higher rates for requests with a prompt over 100K tokens
 - Fable and Mythos rank above Opus when new usage is merged into a session that already has a model label
+- `setup_mac_agent.sh` installs the sync agent on a Mac and schedules it with a LaunchDaemon, which Apple exempts from local network privacy (LaunchAgents are blocked from LAN addresses)
 
 ### Fixed
 - `claude-opus-4-8` matched the generic `claude-opus-4` entry and was priced at $15/$75 instead of $5/$25
