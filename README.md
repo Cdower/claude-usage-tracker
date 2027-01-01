@@ -229,19 +229,42 @@ Agents always verify the hub's certificate and hostname. The agent prints a warn
 
 ## Plan comparison and cost methodology
 
-Token pricing used for API cost estimates (as of May 2026, source: [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing)):
+Token pricing used for API cost estimates (as of January 2027, source: [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing)):
 
-| Model | Input (per M tokens) | Cache write (per M tokens) | Cache read (per M tokens) | Output (per M tokens) |
-|-------|---------------------|---------------------------|--------------------------|----------------------|
-| Claude Opus 4.5 / 4.6 / 4.7 | $5.00 | $6.25 | $0.50 | $25.00 |
-| Claude Opus 4.1 / 4 (deprecated) | $15.00 | $18.75 | $1.50 | $75.00 |
-| Claude Sonnet 4.x | $3.00 | $3.75 | $0.30 | $15.00 |
-| Claude Haiku 4.5 | $1.00 | $1.25 | $0.10 | $5.00 |
-| Claude Haiku 3.5 (retired) | $0.80 | $1.00 | $0.08 | $4.00 |
+| Model | Input (per M tokens) | 5-minute cache write | 1-hour cache write | Cache read (per M tokens) | Output (per M tokens) |
+|-------|---------------------|----------------------|--------------------|--------------------------|----------------------|
+| Claude Fable 5.2 / Mythos 5.2 | $8.00 | $10.00 | $16.00 | $0.20 | $40.00 |
+| Claude Fable 5.1 / Mythos 5.1 | $10.00 | $12.50 | $20.00 | $0.25 | $50.00 |
+| Claude Fable 5 / Mythos 5 | $10.00 | $12.50 | $20.00 | $1.00 | $50.00 |
+| Claude Opus 5.5 / 5.6 | $4.00 | $5.00 | $8.00 | $0.20 | $20.00 |
+| Claude Opus 5 | $5.00 | $6.25 | $10.00 | $0.50 | $25.00 |
+| Claude Opus 4.5 / 4.6 / 4.7 / 4.8 | $5.00 | $6.25 | $10.00 | $0.50 | $25.00 |
+| Claude Opus 4.1 / 4 (retired) | $15.00 | $18.75 | $30.00 | $1.50 | $75.00 |
+| Claude Sonnet 5.5 / 5.6 | $2.00 | $2.50 | $4.00 | $0.10 | $10.00 |
+| Claude Sonnet 5 | $2.00 | $2.50 | $4.00 | $0.20 | $10.00 |
+| Claude Sonnet 4.x | $3.00 | $3.75 | $6.00 | $0.30 | $15.00 |
+| Claude Haiku 5.5 (prompts up to 100K tokens) | $0.10 | $0.125 | $0.20 | $0.01 | $0.50 |
+| Claude Haiku 5.5 (prompts over 100K tokens) | $0.50 | $0.625 | $1.00 | $0.05 | $2.50 |
+| Claude Haiku 4.5 | $1.00 | $1.25 | $2.00 | $0.10 | $5.00 |
+| Claude Haiku 3.5 (retired) | $0.80 | $1.00 | $1.60 | $0.08 | $4.00 |
 
 ### About cache tokens
 
-Heavy Claude Code usage produces very large raw token counts because **prompt caching re-reads the entire conversation context on every turn**. A session with a 200K-token context and 500 turns accumulates 100M cache-read tokens — these are real API charges, but at 10% of the standard input rate. The dashboard's cost estimate correctly applies the 10% multiplier; the raw token count is accurate but can look alarming without context.
+Heavy Claude Code usage produces very large raw token counts because **prompt caching re-reads the entire conversation context on every turn**. A session with a 200K-token context and 500 turns accumulates 100M cache-read tokens — these are real API charges, but at 2.5% to 10% of the standard input rate, depending on the model. The dashboard's cost estimate applies each model's own cache-read rate; the raw token count is accurate but can look alarming without context.
+
+Cache writes cost 1.25× input for the 5-minute cache and 2× for the 1-hour cache. Claude Code uses the 1-hour cache for main conversations on a subscription, and its logs record how many tokens went to each.
+
+Versions up to 0.7.0 stored only the total, so older turns have no split. They are priced at the 5-minute rate, which reads low, until the split is recovered from logs that still exist (Claude Code deletes them after 30 days by default):
+
+- **On the hub's own machine** the next sync rereads the logs once and corrects matching turns.
+- **On remote machines** agents don't resend data by themselves. Update the hub and the agent first, then run the agent once without its state file:
+
+  ```bash
+  mv .agent_state.json .agent_state.json.bak
+  python3 sync_agent.py
+  ```
+
+  The hub corrects turns it already has instead of adding them again. If the push fails, move the state file back.
 
 ### Caveat: plan vs. API comparison
 

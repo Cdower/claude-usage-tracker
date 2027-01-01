@@ -9,7 +9,7 @@ from pathlib import Path
 from datetime import datetime
 from functools import wraps
 
-from scanner import scan, get_db, init_db, DB_PATH, _estimate_cost
+from scanner import scan, get_db, init_db, DB_PATH, _estimate_cost, fill_cache_split
 from scraper import is_authenticated, auth_browser, collect, fetch_usage
 from hub_tls import tls_mode, server_ssl_context, TLSConfigError
 
@@ -492,6 +492,7 @@ def remote_push():
     conn = _db()
     inserted_sessions = 0
     inserted_turns = 0
+    filled_sessions = []
 
     for s in sessions:
         existing = conn.execute(
@@ -539,27 +540,33 @@ def remote_push():
         cur = conn.execute("""
             INSERT OR IGNORE INTO turns
                 (session_id, timestamp, model, input_tokens, output_tokens,
-                 cache_read_tokens, cache_creation_tokens, tool_name, cwd,
-                 message_id, estimated_api_cost)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens,
+                 tool_name, cwd, message_id, estimated_api_cost)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             t["session_id"], t.get("timestamp"), t.get("model"),
             t.get("input_tokens", 0), t.get("output_tokens", 0),
             t.get("cache_read_tokens", 0), t.get("cache_creation_tokens", 0),
+            t.get("cache_creation_1h_tokens"),  # absent from older agents
             t.get("tool_name"), t.get("cwd"), t.get("message_id", ""),
             # Price with the hub's table; agents may run outdated pricing.
             _estimate_cost(
                 t.get("model"),
                 t.get("input_tokens") or 0, t.get("output_tokens") or 0,
                 t.get("cache_read_tokens") or 0, t.get("cache_creation_tokens") or 0,
+                t.get("cache_creation_1h_tokens"),
             )
         ))
         if cur.rowcount:
             inserted_turns += 1
+        else:
+            sid = fill_cache_split(conn, t)
+            if sid:
+                filled_sessions.append(sid)
 
     # Agents parse incrementally and push per-batch deltas, so rebuild totals
     # from the stored turns rather than trusting the pushed session values.
-    session_ids = {s["session_id"] for s in sessions} | {t["session_id"] for t in turns}
+    session_ids = {s["session_id"] for s in sessions} | {t["session_id"] for t in turns} | set(filled_sessions)
     for sid in session_ids:
         conn.execute("""
             UPDATE sessions SET

@@ -14,28 +14,54 @@ from collections import defaultdict, Counter
 PROJECTS_DIR = Path.home() / ".claude" / "projects"
 DB_PATH = Path(__file__).parent / "usage.db"
 
-MODEL_PRIORITY = {"opus": 3, "sonnet": 2, "haiku": 1}
+MODEL_PRIORITY = {"fable": 4, "mythos": 4, "opus": 3, "sonnet": 2, "haiku": 1}
 
-# Pricing per million tokens (input / output) as of May 2026.
+# Pricing per million tokens (input / output / cache read) as of January 2027.
+# Cache writes are derived in _estimate_cost: 1.25x input (5-minute) or 2x (1-hour).
 # Keys must be ordered most-specific first — matching uses substring search.
-# Opus 4.1 and deprecated Opus 4 are $15/$75; Opus 4.5+ dropped to $5/$25.
 MODEL_PRICING = {
-    # Opus 4.5 / 4.6 / 4.7: $5 input, $25 output
-    "claude-opus-4-7": (5.00, 25.00),
-    "claude-opus-4-6": (5.00, 25.00),
-    "claude-opus-4-5": (5.00, 25.00),
-    # Opus 4.1 and deprecated Opus 4: $15 input, $75 output
-    "claude-opus-4-1": (15.00, 75.00),
-    "claude-opus-4":   (15.00, 75.00),
-    # Sonnet 4.x: $3 input, $15 output
-    "claude-sonnet-4": (3.00, 15.00),
-    # Haiku 4.5: $1 input, $5 output
-    "claude-haiku-4-5": (1.00, 5.00),
-    # Haiku 4.x fallback: $1 input, $5 output
-    "claude-haiku-4":   (1.00, 5.00),
-    # Haiku 3.5 (retired): $0.80 input, $4 output
-    "claude-haiku-3-5": (0.80, 4.00),
+    # Fable / Mythos 5.x (cache reads are 0.025x input on 5.1 and 5.2)
+    "claude-fable-5-2":  (8.00, 40.00, 0.20),
+    "claude-mythos-5-2": (8.00, 40.00, 0.20),
+    "claude-fable-5-1":  (10.00, 50.00, 0.25),
+    "claude-mythos-5-1": (10.00, 50.00, 0.25),
+    "claude-fable-5":    (10.00, 50.00, 1.00),
+    "claude-mythos-5":   (10.00, 50.00, 1.00),
+    # Opus 5.x (cache reads are 0.05x input on 5.5 and 5.6)
+    "claude-opus-5-6": (4.00, 20.00, 0.20),
+    "claude-opus-5-5": (4.00, 20.00, 0.20),
+    "claude-opus-5":   (5.00, 25.00, 0.50),
+    # Opus 4.5 / 4.6 / 4.7 / 4.8
+    "claude-opus-4-8": (5.00, 25.00, 0.50),
+    "claude-opus-4-7": (5.00, 25.00, 0.50),
+    "claude-opus-4-6": (5.00, 25.00, 0.50),
+    "claude-opus-4-5": (5.00, 25.00, 0.50),
+    # Opus 4.1 and Opus 4 (retired)
+    "claude-opus-4-1": (15.00, 75.00, 1.50),
+    "claude-opus-4":   (15.00, 75.00, 1.50),
+    # Sonnet 5.x (cache reads are 0.05x input on 5.5 and 5.6)
+    "claude-sonnet-5-6": (2.00, 10.00, 0.10),
+    "claude-sonnet-5-5": (2.00, 10.00, 0.10),
+    "claude-sonnet-5":   (2.00, 10.00, 0.20),
+    # Sonnet 4.x
+    "claude-sonnet-4": (3.00, 15.00, 0.30),
+    # Haiku 5.5, prompts up to 100K tokens (see LONG_PROMPT_PRICING)
+    "claude-haiku-5-5": (0.10, 0.50, 0.01),
+    # Haiku 4.5, then a Haiku 4.x fallback
+    "claude-haiku-4-5": (1.00, 5.00, 0.10),
+    "claude-haiku-4":   (1.00, 5.00, 0.10),
+    # Haiku 3.5 (retired)
+    "claude-haiku-3-5": (0.80, 4.00, 0.08),
 }
+
+# Models that charge more for the whole request once its prompt (input + cache
+# reads + cache writes) is over a threshold: (threshold_tokens, rates).
+LONG_PROMPT_PRICING = {
+    "claude-haiku-5-5": (100_000, (0.50, 2.50, 0.05)),
+}
+
+# Used when a model matches nothing above.
+DEFAULT_PRICING = (3.00, 15.00, 0.30)
 
 
 def _model_priority(model):
@@ -48,15 +74,16 @@ def _model_priority(model):
     return 0
 
 
-def _model_cost_per_mtok(model):
-    """Return (input_$/Mtok, output_$/Mtok) for a model."""
-    if not model:
-        return (3.00, 15.00)
-    m = model.lower()
-    for prefix, pricing in MODEL_PRICING.items():
-        if prefix in m:
-            return pricing
-    return (3.00, 15.00)
+def _model_rates(model, prompt_tokens=0):
+    """Return (input, output, cache read) $/Mtok for a model and prompt size."""
+    m = (model or "").lower()
+    for key, rates in MODEL_PRICING.items():
+        if key in m:
+            threshold, long_rates = LONG_PROMPT_PRICING.get(key, (None, None))
+            if threshold is not None and prompt_tokens > threshold:
+                return long_rates
+            return rates
+    return DEFAULT_PRICING
 
 
 def get_db(db_path=DB_PATH):
@@ -93,6 +120,7 @@ def init_db(conn):
             output_tokens           INTEGER DEFAULT 0,
             cache_read_tokens       INTEGER DEFAULT 0,
             cache_creation_tokens   INTEGER DEFAULT 0,
+            cache_creation_1h_tokens INTEGER,
             tool_name               TEXT,
             cwd                     TEXT,
             message_id              TEXT,
@@ -133,6 +161,11 @@ def init_db(conn):
     except sqlite3.OperationalError:
         conn.execute("ALTER TABLE turns ADD COLUMN estimated_api_cost REAL DEFAULT 0")
     try:
+        conn.execute("SELECT cache_creation_1h_tokens FROM turns LIMIT 1")
+    except sqlite3.OperationalError:
+        # No default: NULL marks turns whose 5-minute / 1-hour split is unknown.
+        conn.execute("ALTER TABLE turns ADD COLUMN cache_creation_1h_tokens INTEGER")
+    try:
         conn.execute("SELECT estimated_api_cost FROM sessions LIMIT 1")
     except sqlite3.OperationalError:
         conn.execute("ALTER TABLE sessions ADD COLUMN estimated_api_cost REAL DEFAULT 0")
@@ -155,13 +188,28 @@ def project_name_from_cwd(cwd):
     return "/".join(parts[-2:]) if len(parts) >= 2 else parts[-1] or "unknown"
 
 
-def _estimate_cost(model, input_tokens, output_tokens, cache_read, cache_creation):
-    input_rate, output_rate = _model_cost_per_mtok(model)
+def _cache_1h_tokens(usage):
+    """Return how many cache-write tokens went to the 1-hour cache, or None if the log doesn't say."""
+    if not usage.get("cache_creation_input_tokens"):
+        return 0
+    split = usage.get("cache_creation")
+    if not isinstance(split, dict) or "ephemeral_1h_input_tokens" not in split:
+        return None
+    return split["ephemeral_1h_input_tokens"] or 0
+
+
+def _estimate_cost(model, input_tokens, output_tokens, cache_read, cache_creation, cache_creation_1h=None):
+    input_rate, output_rate, cache_read_rate = _model_rates(
+        model, input_tokens + cache_read + cache_creation
+    )
+    # cache_creation_1h is None when the split is unknown; those writes get the 5-minute rate.
+    one_hour = min(cache_creation_1h or 0, cache_creation)
     return (
         (input_tokens / 1_000_000) * input_rate +
         (output_tokens / 1_000_000) * output_rate +
-        (cache_read / 1_000_000) * (input_rate * 0.1) +
-        (cache_creation / 1_000_000) * (input_rate * 1.25)
+        (cache_read / 1_000_000) * cache_read_rate +
+        ((cache_creation - one_hour) / 1_000_000) * (input_rate * 1.25) +
+        (one_hour / 1_000_000) * (input_rate * 2)
     )
 
 
@@ -169,13 +217,14 @@ def recalculate_all_costs(conn):
     """Recompute estimated_api_cost for every turn and session using current MODEL_PRICING.
     Called automatically when the pricing version in settings doesn't match PRICING_VERSION.
     """
-    PRICING_VERSION = "2026-10-10-v3"
+    PRICING_VERSION = "2027-01-01-v4"
     row = conn.execute("SELECT value FROM settings WHERE key='pricing_version'").fetchone()
     if row and row["value"] == PRICING_VERSION:
         return
 
     turns = conn.execute(
-        "SELECT id, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens FROM turns"
+        "SELECT id, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,"
+        " cache_creation_1h_tokens FROM turns"
     ).fetchall()
     for t in turns:
         cost = _estimate_cost(
@@ -184,6 +233,7 @@ def recalculate_all_costs(conn):
             t["output_tokens"] or 0,
             t["cache_read_tokens"] or 0,
             t["cache_creation_tokens"] or 0,
+            t["cache_creation_1h_tokens"],
         )
         conn.execute("UPDATE turns SET estimated_api_cost = ? WHERE id = ?", (cost, t["id"]))
 
@@ -255,6 +305,7 @@ def parse_jsonl_file(filepath):
                     output_tokens = usage.get("output_tokens", 0) or 0
                     cache_read = usage.get("cache_read_input_tokens", 0) or 0
                     cache_creation = usage.get("cache_creation_input_tokens", 0) or 0
+                    cache_creation_1h = _cache_1h_tokens(usage)
 
                     if input_tokens + output_tokens + cache_read + cache_creation == 0:
                         continue
@@ -268,7 +319,9 @@ def parse_jsonl_file(filepath):
                     if model:
                         session_meta[session_id]["model"] = model
 
-                    cost = _estimate_cost(model, input_tokens, output_tokens, cache_read, cache_creation)
+                    cost = _estimate_cost(
+                        model, input_tokens, output_tokens, cache_read, cache_creation, cache_creation_1h
+                    )
 
                     turn = {
                         "session_id": session_id,
@@ -278,6 +331,7 @@ def parse_jsonl_file(filepath):
                         "output_tokens": output_tokens,
                         "cache_read_tokens": cache_read,
                         "cache_creation_tokens": cache_creation,
+                        "cache_creation_1h_tokens": cache_creation_1h,
                         "tool_name": tool_name,
                         "cwd": cwd,
                         "message_id": message_id,
@@ -366,16 +420,60 @@ def insert_turns(conn, turns):
     conn.executemany("""
         INSERT OR IGNORE INTO turns
             (session_id, timestamp, model, input_tokens, output_tokens,
-             cache_read_tokens, cache_creation_tokens, tool_name, cwd, message_id, estimated_api_cost)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens,
+             tool_name, cwd, message_id, estimated_api_cost)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, [
         (t["session_id"], t["timestamp"], t["model"],
          t["input_tokens"], t["output_tokens"],
-         t["cache_read_tokens"], t["cache_creation_tokens"],
+         t["cache_read_tokens"], t["cache_creation_tokens"], t["cache_creation_1h_tokens"],
          t["tool_name"], t["cwd"], t.get("message_id", ""),
          t.get("estimated_api_cost", 0))
         for t in turns
     ])
+
+
+def fill_cache_split(conn, turn):
+    """Add the 1-hour cache-write count to an already stored turn that lacks it, and reprice it.
+
+    Returns the stored turn's session_id, or None if nothing was changed.
+    """
+    one_hour = turn.get("cache_creation_1h_tokens")
+    if one_hour is None or not turn.get("message_id"):
+        return None
+    # The `!= ''` test lets SQLite use the partial index on message_id.
+    row = conn.execute("""
+        SELECT * FROM turns
+        WHERE message_id = ? AND message_id != ''
+          AND cache_creation_1h_tokens IS NULL AND cache_creation_tokens = ?
+    """, (turn["message_id"], turn.get("cache_creation_tokens") or 0)).fetchone()
+    if row is None:
+        return None
+    cost = _estimate_cost(
+        row["model"], row["input_tokens"] or 0, row["output_tokens"] or 0,
+        row["cache_read_tokens"] or 0, row["cache_creation_tokens"] or 0, one_hour,
+    )
+    conn.execute(
+        "UPDATE turns SET cache_creation_1h_tokens = ?, estimated_api_cost = ? WHERE id = ?",
+        (one_hour, cost, row["id"])
+    )
+    return row["session_id"]
+
+
+def backfill_cache_splits(conn, jsonl_files):
+    """Once per database, recover cache-write splits for turns stored before they were recorded."""
+    if conn.execute("SELECT 1 FROM settings WHERE key = 'cache_split_backfill'").fetchone():
+        return 0
+    filled = 0
+    if conn.execute("""
+        SELECT 1 FROM turns WHERE cache_creation_1h_tokens IS NULL AND cache_creation_tokens > 0 LIMIT 1
+    """).fetchone():
+        for filepath in jsonl_files:
+            _, turns, _ = parse_jsonl_file(filepath)
+            filled += sum(1 for t in turns if fill_cache_split(conn, t))
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('cache_split_backfill', 'done')")
+    conn.commit()
+    return filled
 
 
 def scan(verbose=False):
@@ -417,7 +515,9 @@ def scan(verbose=False):
         )
         conn.commit()
 
-    if stats["new"] or stats["updated"]:
+    stats["cache_splits_filled"] = backfill_cache_splits(conn, jsonl_files)
+
+    if stats["new"] or stats["updated"] or stats["cache_splits_filled"]:
         conn.execute("""
             UPDATE sessions SET
                 total_input_tokens = COALESCE((SELECT SUM(input_tokens) FROM turns WHERE turns.session_id = sessions.session_id), 0),
