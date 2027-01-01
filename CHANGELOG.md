@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
+- **Self-signed certificate renewal while running** — the hub re-checks the server certificate every 12 hours and serves a renewed one to new connections without a restart
 - Prices for the Claude 5 models: Fable and Mythos 5 / 5.1 / 5.2, Opus 5 / 5.5 / 5.6, Sonnet 5 / 5.5 / 5.6 and Haiku 5.5. They previously fell back to $3/$15
 - Per-model cache-read rates: Fable and Mythos 5.1 / 5.2 charge 0.025× input and Opus and Sonnet 5.5 / 5.6 charge 0.05×, instead of the 0.1× every model used before
 - 1-hour cache writes are recorded (`cache_creation_1h_tokens`), pushed by the sync agent and priced at 2× input instead of 1.25×
@@ -21,6 +22,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `sync_agent.py` still priced Opus 4.5+ at $15/$75 and Haiku 4.5 at $0.80/$4, overstating costs from remote machines; its table now matches the hub's
 - The hub now prices pushed turns itself from token counts instead of trusting the cost sent by the agent, so agents that haven't been updated can't report wrong costs
 - Costs already stored are recalculated on first startup (pricing version bumped)
+
+### Security
+- Self-signed CA is never silently replaced: a missing or mismatched `ca.pem` / `ca-key.pem` stops the hub with instructions; CA expiry is checked (warning in the final year, error within 30 days) and server certificates never outlive the CA
+- Certificate and key files are written atomically, and a server key that doesn't match its certificate triggers re-issue, so an interrupted renewal can't leave the hub unable to start
 
 ### Removed
 - Unused `ANTHROPIC_ADMIN_API_KEY`, `CLAUDE_PLAN` and `MONTHLY_TOKEN_LIMIT` from `.env.example`

@@ -616,8 +616,11 @@ def index():
 if __name__ == "__main__":
     host  = os.environ.get("HOST", "127.0.0.1")
     debug = os.environ.get("FLASK_DEBUG", "0") == "1"
+    # With the debug reloader, only the child process (WERKZEUG_RUN_MAIN) serves
+    # requests, so only it runs the certificate renewal timer.
+    serving = not debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true"
     try:
-        ssl_context = server_ssl_context()
+        ssl_context = server_ssl_context(auto_renew=serving)
     except TLSConfigError as e:
         raise SystemExit(f"TLS configuration error: {e}")
     app.run(debug=debug, host=host, port=_PORT, ssl_context=ssl_context)
