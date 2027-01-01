@@ -20,9 +20,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `scripts/setup_mac_agent.sh` installs the sync agent on a Mac and schedules it with a LaunchDaemon, which Apple exempts from local network privacy (LaunchAgents are blocked from LAN addresses)
 
 ### Changed
+- **The sync agent uses fewer resources** — it continues each log from where it stopped instead of reading it from the start, checks that the hub is reachable before reading anything, skips other record types without decoding them, and loads networking code only when there is something to send. State files from older agents keep working: a log that changes after the update is read and sent once more in full, and the hub ignores the turns it already has
 - **Files moved out of the repository root** — `scanner.py`, `scraper.py` and `hub_tls.py` are now in `hub/`, `sync_agent.py` and `agent_config.example.json` in `agent/`, and `CONTRIBUTORS.md` in `docs/`. The hub still starts with `./run.sh` or `app.py`, and `.env`, `usage.db` and `certs/` stay in the root. Agents copied to other machines need no change. If you run the agent from inside a checkout, move `agent_config.json` and `.agent_state.json` (and `ca.pem`, if you use one) into `agent/` and update the path in your cron job
 
 ### Fixed
+- The sync agent sent its whole backlog in one request, so a first push over the hub's 10 MB limit (roughly 25,000 turns) failed with HTTP 413 on every run, forever. It now sends batches of up to 5,000 turns and saves its progress after each
+- The sync agent lost a turn when it read a log while its last line was still being written
+- An interrupted run could leave the sync agent's state file half written, which stopped every later run. The file is now replaced in one step, and an unreadable one is rebuilt
+- The sync agent's state file kept an entry for every log Claude Code had deleted
 - `claude-opus-4-8` matched the generic `claude-opus-4` entry and was priced at $15/$75 instead of $5/$25
 - Remote pushes overwrote a session's token totals, cost and turn count with the latest batch only (the sync agent parses incrementally and sends per-batch deltas); the hub now recomputes each pushed session's totals from its stored turns
 - `sync_agent.py` still priced Opus 4.5+ at $15/$75 and Haiku 4.5 at $0.80/$4, overstating costs from remote machines; its table now matches the hub's
@@ -34,6 +39,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Reset countdowns on the plan usage bars were frozen at the moment of the snapshot; they now count down from the current time
 
 ### Security
+- `scripts/setup_mac_agent.sh` runs the agent in a macOS sandbox: it can read Claude Code's logs and its own directory, write its state file and module cache, and connect to the hub's port, and nothing else. Run the script again to apply it to an existing install
 - Pre-commit hooks scan every commit for secrets with gitleaks, including claude.ai session cookies, which its built-in rules miss, and refuse `.env`, `agent_config.json`, `*.db` and `certs/`
 - Self-signed CA is never silently replaced: a missing or mismatched `ca.pem` / `ca-key.pem` stops the hub with instructions; CA expiry is checked (warning in the final year, error within 30 days) and server certificates never outlive the CA
 - Certificate and key files are written atomically, and a server key that doesn't match its certificate triggers re-issue, so an interrupted renewal can't leave the hub unable to start

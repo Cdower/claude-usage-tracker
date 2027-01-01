@@ -20,6 +20,12 @@
 # to host") and exempts LaunchDaemons (Apple TN3179). The --web-usage job is the
 # opposite: it only talks to the internet, and needs your login session to read
 # Chrome's cookie key from the Keychain, so it is a LaunchAgent.
+#
+# The LaunchDaemon runs in a macOS sandbox that only lets it read Claude Code's
+# logs and its own directory, write its state file and module cache, and connect
+# to the hub's port. The sandbox is part of the LaunchDaemon, which only root can
+# change, so it still holds if something running as you edits the agent. The
+# --web-usage job has no sandbox: it needs your browser's cookies.
 set -euo pipefail
 
 LABEL="local.claude-usage-agent"
@@ -55,6 +61,11 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$REPO/agent/sync_agent.py"
 [ -f "$SRC" ] || die "$SRC not found; run this script from a checkout of the repository"
 "$PYTHON" -c '' 2>/dev/null || die "$PYTHON does not work; run: xcode-select --install"
+# $PYTHON is a stub that looks up the developer tools on every start. The job runs the
+# interpreter behind it directly, which is faster and needs no access to those tools.
+# Versions/Current, so an update of the tools that brings a new Python doesn't break it.
+FRAMEWORK="$("$PYTHON" -I -c 'import os, sys; print(os.path.realpath(sys.base_prefix + "/../.."))')"
+[ -x "$FRAMEWORK/Versions/Current/bin/python3" ] || die "no python3 in $FRAMEWORK"
 if $WEB_USAGE; then
     command -v uv >/dev/null || die "--web-usage needs uv: https://docs.astral.sh/uv/getting-started/installation/"
 fi
@@ -75,6 +86,10 @@ if [ $# -eq 0 ] && [ -f "$CONFIG" ]; then
         ""|/*) ;;
         \~/*) CA_CERT="$HOME/${CA_CERT#\~/}" ;;
         *)     CA_CERT="$DIR/$CA_CERT" ;;
+    esac
+    case "$CA_CERT" in
+        ""|"$DIR"/*) ;;
+        *) die "the background job can only read $DIR; move $CA_CERT there and change ca_cert in $CONFIG" ;;
     esac
     echo "Using the hub, token and machine name in $CONFIG."
 else
@@ -127,6 +142,7 @@ fi
 # ── Agent and config ──────────────────────────────────────────────────────────
 umask 077
 mkdir -p "$DIR"
+chmod 700 "$DIR"
 cp "$SRC" "$DIR/sync_agent.py"
 if ! $KEEP_CONFIG; then
     printf '%s' "$TOKEN" | "$PYTHON" -c '
@@ -195,24 +211,67 @@ with open(path, "wb") as f:
 fi
 
 # ── Background job ────────────────────────────────────────────────────────────
+# Everything not listed is denied. system.sb is Apple's base set for any process,
+# file-read-metadata gives names and sizes but no contents, and mDNSResponder is DNS.
+# The sandbox can match a port but not a remote host name or address.
+# The paths must cover PROJECTS_DIRS and the files written in agent/sync_agent.py.
+SANDBOX='(version 1)
+(deny default)
+(import "system.sb")
+(allow file-read-metadata)
+(allow process-exec file-read* (subpath (param "FRAMEWORK")))
+(allow file-read*
+    (subpath (param "DIR"))
+    (subpath (param "LOGS"))
+    (subpath (param "XCODE_LOGS"))
+    (subpath "/private/etc/ssl"))
+(allow file-write*
+    (literal (string-append (param "DIR") "/.agent_state.json"))
+    (literal (string-append (param "DIR") "/.agent_state.json.tmp"))
+    (subpath (string-append (param "DIR") "/pycache")))
+(allow network-outbound
+    (literal "/private/var/run/mDNSResponder")
+    (remote tcp (string-append "*:" (param "HUB_PORT"))))'
+
 "$PYTHON" -c '
-import plistlib, sys
-label, python, directory, log, interval, user, home, web_file, path = sys.argv[1:]
+import os, plistlib, sys
+from urllib.parse import urlsplit
+label, framework, directory, log, interval, user, home, hub_url, sandbox, web_file, path = sys.argv[1:]
+hub = urlsplit(hub_url)
+# The sandbox sees paths with symlinks resolved.
+params = {
+    "FRAMEWORK": framework,
+    "DIR": os.path.realpath(directory),
+    "LOGS": os.path.realpath(home + "/.claude/projects"),
+    "XCODE_LOGS": os.path.realpath(
+        home + "/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig/projects"),
+    "HUB_PORT": str(hub.port or (443 if hub.scheme == "https" else 80)),
+}
 with open(path, "wb") as f:
     plistlib.dump({
         "Label": label,
-        "ProgramArguments": [python, directory + "/sync_agent.py"],
+        "ProgramArguments": [
+            "/usr/bin/sandbox-exec",
+            *(arg for key, value in params.items() for arg in ("-D", key + "=" + value)),
+            "-p", sandbox,
+            # -I -S: ignore PYTHON* variables and installed packages; the agent needs neither.
+            # Apple ships Python without compiled modules and caches them where the sandbox
+            # can not reach, so without a cache here every run would compile them again.
+            framework + "/Versions/Current/bin/python3", "-I", "-S", "-X", "utf8",
+            "-X", "pycache_prefix=" + directory + "/pycache",
+            directory + "/sync_agent.py",
+        ],
         "UserName": user,
-        "EnvironmentVariables": {"HOME": home, "PYTHONUTF8": "1"},
+        "EnvironmentVariables": {"HOME": home},
         "RunAtLoad": True,
         "StartInterval": int(interval),
         # Push plan usage as soon as the --web-usage job has saved it.
         "WatchPaths": [web_file],
-        "ProcessType": "Background",
+        "ProcessType": "Background",  # lowest CPU and disk priority
         "StandardOutPath": log,
         "StandardErrorPath": log,
     }, f)
-' "$LABEL" "$PYTHON" "$DIR" "$LOG" "$INTERVAL" "$(id -un)" "$HOME" "$WEB_FILE" "$TMP"
+' "$LABEL" "$FRAMEWORK" "$DIR" "$LOG" "$INTERVAL" "$(id -un)" "$HOME" "$HUB_URL" "$SANDBOX" "$WEB_FILE" "$TMP"
 
 echo "Installing the background job (macOS asks for your password) ..."
 sudo launchctl bootout "system/$LABEL" 2>/dev/null || true

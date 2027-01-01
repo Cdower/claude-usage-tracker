@@ -145,7 +145,20 @@ scripts/setup_mac_agent.sh                                     # updates an inst
 scripts/setup_mac_agent.sh --uninstall                         # removes the background jobs
 ```
 
-It installs a LaunchDaemon that runs as your user, so it asks for your password once. A LaunchAgent would not work: macOS local network privacy blocks LaunchAgents from LAN addresses (`No route to host`), and a short-lived script never triggers the permission prompt. The script does not set `ca_cert`; for a self-signed hub, follow the manual steps.
+Run it again without arguments to update the agent and after you move or remove Xcode or the Command Line Tools (the job uses their Python). Give it the hub URL again to change that or the token.
+
+The job runs as your user in a macOS sandbox (`sandbox-exec`) that denies everything it doesn't need:
+
+| | The job can | It can't |
+|---|---|---|
+| **Read** | Claude Code's `projects` folders, `~/claude-usage-tracker`, system files | The contents of anything else in your home folder, including other files in `~/.claude`, SSH keys and keychains |
+| **Write** | `.agent_state.json` and `pycache/` in `~/claude-usage-tracker` | Anything else, including its own script and config |
+| **Network** | Connect to the hub's port (the sandbox can't match a host name) and look up names | Connect to other ports, or listen |
+| **Programs** | Apple's Python | Anything else |
+
+The sandbox is stored in the LaunchDaemon, which only root can change, so a modified `sync_agent.py` is held to the same limits.
+
+It installs a LaunchDaemon, so it asks for your password once. A LaunchAgent would not work: macOS local network privacy blocks LaunchAgents from LAN addresses (`No route to host`), and a short-lived script never triggers the permission prompt. The script does not set `ca_cert`; for a self-signed hub, follow the manual steps.
 
 #### Plan usage from your Mac
 
@@ -156,7 +169,7 @@ scripts/setup_mac_agent.sh --web-usage                                     # age
 scripts/setup_mac_agent.sh --web-usage http://YOUR_HUB_HOST:5000 macbook   # first install
 ```
 
-This adds a second background job that runs every 15 minutes while you are logged in. It reads the claude.ai session cookie from Firefox, Chrome, Brave, Chromium or Edge, asks claude.ai for your plan usage and saves the result to `~/claude-usage-tracker/web_usage.json`. The sync agent pushes that file. It holds only percentages, reset times and extra-usage amounts: the cookie and your organization ID never leave the Mac.
+This adds a second background job that runs every 15 minutes while you are logged in. It reads the claude.ai session cookie from Firefox, Chrome, Brave, Chromium or Edge, asks claude.ai for your plan usage and saves the result to `~/claude-usage-tracker/web_usage.json`. The sync agent pushes that file. It holds only percentages, reset times and extra-usage amounts: the cookie and your organization ID never leave the Mac. Unlike the sync agent, this job has no sandbox: it runs with your normal rights, because it needs your browser's cookies and the Keychain.
 
 For Chrome, Brave, Chromium and Edge, macOS asks whether `security` may use the browser's "Safe Storage" key. The background job needs **Always Allow**, which also lets any other program you run read that key through `security` without asking. Firefox needs no such permission and is tried first, so signing in to claude.ai there avoids it.
 
@@ -314,12 +327,13 @@ The "Est. API Cost" figure answers the hypothetical: *"What would this usage hav
 The hub exposes `/api/remote/push` protected by a Bearer token. The `sync_agent.py` on each remote machine:
 
 1. Scans `~/.claude/projects/**/*.jsonl` for new or updated files
-2. Parses sessions and turns incrementally (only new lines since last run)
-3. POSTs the data to the hub
-4. Saves local state so it never re-sends the same data
-5. Pushes `web_usage.json` to `/api/remote/web-usage` if that file is next to it (see [Plan usage from your Mac](#plan-usage-from-your-mac))
+2. Stops there if nothing changed and there is no new plan usage, or if the hub can't be reached
+3. Pushes `web_usage.json` to `/api/remote/web-usage` if it holds a new fetch (see [Plan usage from your Mac](#plan-usage-from-your-mac))
+4. Parses sessions and turns incrementally (only what was added to each log since the last run)
+5. POSTs the data to the hub in batches of up to 5,000 turns
+6. Saves local state after each batch so it never re-sends the same data
 
-If the push fails (hub unreachable), the agent does not advance its state pointer — data will be retried on the next cron run.
+If a push fails, the agent does not advance its state for that batch — data will be retried on the next run.
 
 Sessions are tagged with the originating machine name, visible in the `/api/machines` endpoint and the dashboard's machine list.
 
