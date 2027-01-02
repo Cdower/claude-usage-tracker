@@ -572,8 +572,10 @@ def main():
     # Forget logs that Claude Code has deleted.
     state["processed"] = processed = {f: p for f, p in processed.items() if f in logs}
     sessions, turns, progress = {}, [], {}
+    pushed = False
 
     def send():
+        nonlocal pushed
         if sessions:
             print(f"Pushing {len(sessions)} sessions, {len(turns)} turns → {hub_url} ...")
             result = push(
@@ -585,6 +587,7 @@ def main():
                 ssl_context,
             )
             print(f"✓ {result}")
+            pushed = True
         processed.update(progress)
         save_state(state)
         sessions.clear()
@@ -610,6 +613,10 @@ def main():
                 if max(len(turns), len(sessions)) >= MAX_BATCH:
                     send()
         send()
+        if not pushed:
+            # Claude Code also writes lines that aren't usage. Say so: an empty log looks like a
+            # crash, and scripts/setup_mac_agent.sh waits for a line.
+            print("Nothing new to push.")
     except Exception as e:
         # Batches already accepted are saved; the rest is retried on the next run.
         print(f"✗ Push failed: {e}")

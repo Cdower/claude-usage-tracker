@@ -255,9 +255,10 @@ with open(path, "wb") as f:
             *(arg for key, value in params.items() for arg in ("-D", key + "=" + value)),
             "-p", sandbox,
             # -I -S: ignore PYTHON* variables and installed packages; the agent needs neither.
+            # -u: write the log as it happens, so a run that is slow or stuck shows how far it got.
             # Apple ships Python without compiled modules and caches them where the sandbox
             # can not reach, so without a cache here every run would compile them again.
-            framework + "/Versions/Current/bin/python3", "-I", "-S", "-X", "utf8",
+            framework + "/Versions/Current/bin/python3", "-I", "-S", "-u", "-X", "utf8",
             "-X", "pycache_prefix=" + directory + "/pycache",
             directory + "/sync_agent.py",
         ],

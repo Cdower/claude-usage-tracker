@@ -29,6 +29,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The sync agent lost a turn when it read a log while its last line was still being written
 - An interrupted run could leave the sync agent's state file half written, which stopped every later run. The file is now replaced in one step, and an unreadable one is rebuilt
 - The sync agent's state file kept an entry for every log Claude Code had deleted
+- The sync agent wrote nothing when a log had changed but held no new usage, and `scripts/setup_mac_agent.sh` then reported that the background job did not push, with an empty log. It now says "Nothing new to push.", and the Mac job writes its log as it runs
 - `claude-opus-4-8` matched the generic `claude-opus-4` entry and was priced at $15/$75 instead of $5/$25
 - Remote pushes overwrote a session's token totals, cost and turn count with the latest batch only (the sync agent parses incrementally and sends per-batch deltas); the hub now recomputes each pushed session's totals from its stored turns
 - `sync_agent.py` still priced Opus 4.5+ at $15/$75 and Haiku 4.5 at $0.80/$4, overstating costs from remote machines; its table now matches the hub's
