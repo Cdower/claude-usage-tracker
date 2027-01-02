@@ -23,6 +23,9 @@ agent_config.json:
   ca_cert is optional: the path (absolute, or relative to this script) to the
   hub's CA certificate when the hub runs with TLS_MODE=self-signed. Omit it when
   the hub uses a publicly trusted certificate or plain HTTP.
+
+Plan usage (optional): if web_usage.json is next to this script, it is pushed
+too. hub/scraper.py --write creates it; this script never reads cookies.
 """
 
 import json
@@ -38,6 +41,7 @@ from collections import Counter, defaultdict
 AGENT_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(AGENT_DIR, "agent_config.json")
 STATE_PATH = os.path.join(AGENT_DIR, ".agent_state.json")
+WEB_USAGE_PATH = os.path.join(AGENT_DIR, "web_usage.json")
 
 # Turns per push. Bounds memory, and keeps a large backlog under the hub's
 # limits (10 MB, 5,000 sessions and 50,000 turns per request).
@@ -179,26 +183,31 @@ def hub_error(hub_url):
 
 def load_state():
     """
-    Return {filepath: {"mtime": float, "offset": int}}: how far each log was pushed.
-    "mtime" is missing while a log is only partly pushed. Entries written by older
+    Return {"processed": ..., "web_usage_pushed": fetched_at of the last plan usage sent}.
+    "processed" is {filepath: {"mtime": float, "offset": int}}: how far each log was
+    pushed. "mtime" is missing while a log is only partly pushed. Entries written by older
     agents have "lines" instead of "offset"; once such a log changes it is read
     again from the start, and the hub ignores the turns it already has.
     """
     try:
         with open(STATE_PATH) as f:
-            return json.load(f)["processed"]
+            state = json.load(f)
+            return {
+                "processed": state["processed"],
+                "web_usage_pushed": state.get("web_usage_pushed"),
+            }
     except FileNotFoundError:
-        return {}
+        return {"processed": {}}
     except (ValueError, KeyError, TypeError) as e:
         print(f"WARNING: {STATE_PATH} is unreadable ({e}); sending everything again.")
-        return {}
+        return {"processed": {}}
 
 
-def save_state(processed):
+def save_state(state):
     # Replace the file in one step, so an interrupted run can't leave half of it.
     tmp = f"{STATE_PATH}.tmp"
     with open(tmp, "w") as f:
-        json.dump({"processed": processed}, f, separators=(",", ":"))
+        json.dump(state, f, separators=(",", ":"))
     os.replace(tmp, STATE_PATH)
 
 
@@ -435,21 +444,13 @@ def aggregate(session_metas, turns):
 # ── Push to hub ───────────────────────────────────────────────────────────────
 
 
-def push(hub_url, token, machine_name, sessions, turns, ssl_context=None):
+def post(hub_url, path, token, body, ssl_context=None):
     import urllib.error
     import urllib.request
 
-    payload = json.dumps(
-        {
-            "machine": machine_name,
-            "sessions": sessions,
-            "turns": turns,
-        }
-    ).encode()
-
     req = urllib.request.Request(
-        f"{hub_url.rstrip('/')}/api/remote/push",
-        data=payload,
+        f"{hub_url.rstrip('/')}{path}",
+        data=json.dumps(body).encode(),
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {token}",
@@ -462,6 +463,57 @@ def push(hub_url, token, machine_name, sessions, turns, ssl_context=None):
     except urllib.error.HTTPError as e:
         body = e.read().decode()
         raise RuntimeError(f"HTTP {e.code}: {body}")
+
+
+def push(hub_url, token, machine_name, sessions, turns, ssl_context=None):
+    return post(
+        hub_url,
+        "/api/remote/push",
+        token,
+        {
+            "machine": machine_name,
+            "sessions": sessions,
+            "turns": turns,
+        },
+        ssl_context,
+    )
+
+
+def new_web_usage(state):
+    """Return the plan usage saved in web_usage.json, or None if there is none to send."""
+    try:
+        with open(WEB_USAGE_PATH, encoding="utf-8") as f:
+            snapshot = json.load(f)
+        return snapshot if snapshot["fetched_at"] != state.get("web_usage_pushed") else None
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"WARNING: {WEB_USAGE_PATH} is unreadable: {e}")
+        return None
+
+
+def push_web_usage(cfg, state, snapshot, ssl_context=None):
+    """
+    Push plan usage, once per fetch. Call it before any log is read: it saves the
+    state, which must not say yet that those logs were sent.
+    """
+    try:
+        post(
+            cfg["hub_url"],
+            "/api/remote/web-usage",
+            cfg["token"],
+            {**snapshot, "machine": cfg["machine_name"]},
+            ssl_context,
+        )
+    except Exception as e:
+        print(f"✗ Plan usage not pushed: {e}")
+        return
+    state["web_usage_pushed"] = snapshot["fetched_at"]
+    save_state(state)
+    if snapshot.get("error"):
+        print(f"✓ Told the hub that the plan usage fetch failed: {snapshot['error']}")
+    else:
+        print(f"✓ Pushed plan usage fetched at {snapshot['fetched_at']}")
 
 
 # ── Main ─────────────────────────────────────────────────────────────────────
@@ -490,14 +542,16 @@ def merge_sessions(all_sessions, sessions):
 def main():
     os.umask(0o077)  # the state file names every project
     cfg = load_config()
-    processed = load_state()
+    state = load_state()
+    processed = state["processed"]
 
+    web_usage = new_web_usage(state)
     logs = find_logs()
-    if not logs:
+    if not logs and not web_usage:
         print(f"No JSONL files found in: {', '.join(PROJECTS_DIRS)}")
         return
     changed = sorted(f for f, mtime in logs.items() if processed.get(f, {}).get("mtime") != mtime)
-    if not changed:
+    if not changed and not web_usage:
         print("Nothing new to push.")
         return
 
@@ -510,8 +564,13 @@ def main():
         print(f"✗ Hub not reachable, will retry on the next run: {error}")
         return
 
+    if web_usage:
+        push_web_usage(cfg, state, web_usage, ssl_context)
+        if not changed:
+            return
+
     # Forget logs that Claude Code has deleted.
-    processed = {f: p for f, p in processed.items() if f in logs}
+    state["processed"] = processed = {f: p for f, p in processed.items() if f in logs}
     sessions, turns, progress = {}, [], {}
 
     def send():
@@ -527,7 +586,7 @@ def main():
             )
             print(f"✓ {result}")
         processed.update(progress)
-        save_state(processed)
+        save_state(state)
         sessions.clear()
         turns.clear()
         progress.clear()

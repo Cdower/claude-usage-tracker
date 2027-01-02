@@ -15,6 +15,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Cache-write splits for turns already stored are recovered from logs that still exist: automatically on the hub's own machine, and by running an updated agent once without its state file on remote machines (see README). Turns whose logs are gone keep the 1.25× rate
 - Haiku 5.5's higher rates for requests with a prompt over 100K tokens
 - Fable and Mythos rank above Opus when new usage is merged into a session that already has a model label
+- **Plan usage from an agent machine** — a hub with no signed-in browser (a server or container) can show the plan usage bars. `scripts/setup_mac_agent.sh --web-usage` adds a job that reads plan usage from claude.ai on the Mac, and the sync agent pushes the percentages, reset times and extra-usage amounts to the new `POST /api/remote/web-usage`. Session cookies stay on the Mac. The dashboard shows which machine the numbers came from and when
+- Running `scripts/setup_mac_agent.sh` without a hub URL updates an installed agent and keeps its config
 - `scripts/setup_mac_agent.sh` installs the sync agent on a Mac and schedules it with a LaunchDaemon, which Apple exempts from local network privacy (LaunchAgents are blocked from LAN addresses)
 - Commit hooks for contributors, run with prek: ruff lints and formats the Python code, ty checks its types, shellcheck checks the shell scripts, and `uv.lock` and `requirements.txt` are kept in step with `pyproject.toml`. The hub doesn't install these tools
 
@@ -34,6 +36,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Costs already stored are recalculated on first startup (pricing version bumped)
 - **Sync Now** looked like it did nothing when claude.ai usage couldn't be fetched. The dashboard now shows the result of each sync, including why the claude.ai fetch failed, and no longer says "Last synced" when the sync itself failed
 - `/api/web-usage/latest` returned 404 until the first claude.ai snapshot, which showed up as an error in the browser console. It now returns 200 with an empty `bars` list and a null `timestamp`
+- The plan badge could show just "Plan" instead of your plan once a plan usage snapshot existed
+- Reset countdowns on the plan usage bars were frozen at the moment of the snapshot; they now count down from the current time
 
 ### Security
 - `scripts/setup_mac_agent.sh` runs the agent in a macOS sandbox: it can read Claude Code's logs and its own directory, write its state file and module cache, and connect to the hub's port, and nothing else. Run the script again to apply it to an existing install

@@ -13,3 +13,4 @@ env/
 certs/
 agent_config.json
 .agent_state.json
+web_usage.json

@@ -140,7 +140,8 @@ def init_db(conn):
             email           TEXT,
             bars_json       TEXT,
             reset_date      TEXT,
-            credit_balance  REAL
+            credit_balance  REAL,
+            machine         TEXT
         );
 
         CREATE TABLE IF NOT EXISTS settings (
@@ -173,6 +174,11 @@ def init_db(conn):
         conn.execute("SELECT machine FROM sessions LIMIT 1")
     except sqlite3.OperationalError:
         conn.execute("ALTER TABLE sessions ADD COLUMN machine TEXT DEFAULT 'local'")
+    try:
+        conn.execute("SELECT machine FROM web_usage_snapshots LIMIT 1")
+    except sqlite3.OperationalError:
+        # NULL: fetched by the hub itself. Otherwise the agent that pushed it.
+        conn.execute("ALTER TABLE web_usage_snapshots ADD COLUMN machine TEXT")
     conn.execute("""
         CREATE UNIQUE INDEX IF NOT EXISTS idx_turns_message_id
         ON turns(message_id) WHERE message_id IS NOT NULL AND message_id != ''

@@ -28,6 +28,10 @@ function makeOrUpdate(id, config) {
 
 // ── Auth ─────────────────────────────────────────────────────────────────────
 
+function fmtTime(iso) {
+  return new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+}
+
 async function checkAuth() {
   const res = await fetch('/api/auth/status').then(r => r.json());
   const el = document.getElementById('authStatus');
@@ -35,6 +39,9 @@ async function checkAuth() {
     const name = res.browser ? res.browser.charAt(0).toUpperCase() + res.browser.slice(1) : 'Browser';
     el.textContent = `● ${name} session active`;
     el.style.color = '#56cfa8';
+  } else if (res.remote) {
+    el.textContent = `● Claude.ai usage from ${res.remote.machine}` + (res.remote.error ? ' (last fetch failed)' : '');
+    el.style.color = res.remote.error ? '#e0a050' : '#56cfa8';
   } else {
     el.textContent = '● Log into claude.ai in Firefox or Chrome to enable web sync';
     el.style.color = '#e0a050';
@@ -53,13 +60,17 @@ function showSyncStatus(message, kind) {
 async function runSync() {
   const res = await fetch('/api/sync', { method: 'POST' });
   if (!res.ok) throw new Error(`the hub returned HTTP ${res.status}`);
-  const { local, web } = await res.json();
+  const { local, web, remote } = await res.json();
 
   const logs = `Local logs scanned (${local.new} new, ${local.updated} updated).`;
-  if (web.error) {
-    showSyncStatus(`${logs} Claude.ai usage not updated: ${web.error}.`, 'warning');
-  } else {
+  if (!web.error) {
     showSyncStatus(`${logs} Claude.ai usage updated.`, 'success');
+  } else if (remote?.error) {
+    showSyncStatus(`${logs} ${remote.machine} couldn't fetch claude.ai usage on ${fmtTime(remote.fetched_at)}: ${remote.error}.`, 'warning');
+  } else if (remote) {
+    showSyncStatus(`${logs} Claude.ai usage comes from ${remote.machine}, last fetched ${fmtTime(remote.fetched_at)}.`, 'success');
+  } else {
+    showSyncStatus(`${logs} Claude.ai usage not updated: ${web.error}.`, 'warning');
   }
   document.getElementById('lastSync').textContent =
     'Last synced: ' + new Date().toLocaleTimeString();
@@ -92,7 +103,8 @@ async function loadWebUsage() {
   if (!data.timestamp) return;  // nothing fetched from claude.ai yet
 
   document.getElementById('webUsageSection').style.display = '';
-  document.getElementById('planBadge').textContent = data.plan ? `${data.plan} Plan` : 'Plan';
+  document.getElementById('webUsageSource').textContent =
+    `from claude.ai${data.machine ? ` via ${data.machine}` : ''}, as of ${fmtTime(data.fetched_at)}`;
 
   const container = document.getElementById('usageBars');
   container.innerHTML = '';
